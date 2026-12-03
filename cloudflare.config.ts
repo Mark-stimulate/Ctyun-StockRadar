@@ -7,7 +7,8 @@ export default defineConfig({
     compatibilityDate:'2026-12-03',
     workersDev:true,
     previewUrls:false,
-    observability:{enabled:true,traces:{enabled:true,headSamplingRate:0.05}},
+    // WeCom authenticates with a query parameter on outbound requests.
+    observability:{enabled:true,traces:{enabled:false}},
     env:{
       DB:bindings.d1({name:'ctyun-stockradar',id:process.env.STOCK_D1_ID}),
       MONITOR_INTERVAL_MINUTES:bindings.text('5'),

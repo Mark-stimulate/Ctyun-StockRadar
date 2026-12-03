@@ -2,6 +2,7 @@ import {actorFor,changePassword,cleanExpiredSessions,handleAccounts,handleSessio
 import {handleMonitorApi,runChecks} from './monitor.mjs';
 import {fail} from './http.mjs';
 import {serveAsset} from './static.mjs';
+import {cleanWeComOutbox,drainWeCom} from './wecom.mjs';
 
 const mutating = method => !['GET','HEAD','OPTIONS'].includes(method);
 
@@ -25,8 +26,14 @@ export default {
     }
   },
   async scheduled(controller,env) {
-    const result = await runChecks(env,{scheduledTime:controller.scheduledTime});
-    if (new Date(controller.scheduledTime).getUTCMinutes() === 0) await cleanExpiredSessions(env);
-    if (result.failed) console.warn({message:'库存查询失败',checked:result.checked,failed:result.failed});
+    try {
+      const result = await runChecks(env,{scheduledTime:controller.scheduledTime});
+      if (result.failed) console.warn({message:'库存查询失败',checked:result.checked,failed:result.failed});
+    } finally {
+      await drainWeCom(env);
+    }
+    if (new Date(controller.scheduledTime).getUTCMinutes() === 0) {
+      await Promise.all([cleanExpiredSessions(env),cleanWeComOutbox(env)]);
+    }
   },
 };

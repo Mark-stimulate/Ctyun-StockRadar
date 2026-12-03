@@ -136,13 +136,14 @@ function timeline(full) {
 }
 function settings() {
   const enabled = data.connected;
-  return `${heading(titles.settings,'管理库存数据源与后台检查频率。')}
+  return `${heading(titles.settings,'管理库存数据源、检查频率和补货通知。')}
     <section class="panel settings-panel"><h2>数据源</h2><p>${mode==='demo'?'当前使用演示数据。实际监控项在实时模式中单独保存。':enabled?'已配置天翼云 API 凭据。查询结果以接口实际响应为准。':'尚未配置天翼云 API 凭据。'}</p>
     <div class="actions">${mode==='demo' ? btn('进入实时监控','cloud','live','primary') : btn('返回演示','layout','demo')}${link('天翼云访问密钥说明','https://www.ctyun.cn/document/11071117/11092506')}</div></section>
     <section class="panel settings-panel"><h2>后台检查</h2><p>关闭页面后，后台也会按检查间隔更新已启用的实时监控项。</p>
     <form id="interval-form" class="interval-form"><label>检查间隔（分钟）<input name="minutes" type="number" min="5" max="1440" step="5" value="${data.interval}" required></label><button type="submit" class="btn primary">保存间隔</button></form>
     <p>可设置 5–1440 分钟，按 5 分钟递增。最近检查 ${data.lastRun ? date(data.lastRun) : '暂无记录'}（北京时间）。</p></section>
-    <section class="panel settings-panel"><h2>天翼云凭据</h2><p>${data.canConfigure ? '填写具有弹性云主机查询权限的天翼云 Access Key 和 Secret Key。凭据加密保存。' : '通过服务端环境变量 <code>CTYUN_AK</code> 和 <code>CTYUN_SK</code> 配置有查询权限的 API 密钥。'}</p><p>监控的是接口报告的可售状态。实际下单还取决于账号资格、配额和结算条件。</p>${data.canConfigure ? `<div class="actions">${btn(data.savedCredentials?'更新 API 凭据':'连接 API 凭据','settings','credentials','primary')}${data.savedCredentials ? btn('移除凭据','','remove-credentials','danger') : ''}</div>` : ''}</section>`;
+    <section class="panel settings-panel"><h2>天翼云凭据</h2><p>${data.canConfigure ? '填写具有弹性云主机查询权限的天翼云 Access Key 和 Secret Key。凭据加密保存。' : '通过服务端环境变量 <code>CTYUN_AK</code> 和 <code>CTYUN_SK</code> 配置有查询权限的 API 密钥。'}</p><p>监控的是接口报告的可售状态。实际下单还取决于账号资格、配额和结算条件。</p>${data.canConfigure ? `<div class="actions">${btn(data.savedCredentials?'更新 API 凭据':'连接 API 凭据','settings','credentials','primary')}${data.savedCredentials ? btn('移除凭据','','remove-credentials','danger') : ''}</div>` : ''}</section>
+    <section class="panel settings-panel"><h2>企业微信补货通知</h2><p>${data.wecomConfigured ? '已配置群消息推送。在实时模式添加或编辑监控时，可为该规格开启企微通知。' : '在 Cloudflare Worker 中添加 <code>WECOM_WEBHOOK_URL</code> 密钥，即可配置群消息推送。'}</p></section>`;
 }
 function accountPanel() {
   const rows = accounts.map(account=>`<tr><td><strong>${e(account.username)}</strong></td><td class="role-col">查看者</td><td><span class="pill ${account.enabled ? 'available' : 'paused'}">${account.enabled?'已启用':'已停用'}</span></td><td class="time checked-col">${date(account.createdAt)}</td><td><div class="account-actions" data-account="${e(account.username)}">${btn('重置密码','','account-reset')}${btn(account.enabled?'停用':'启用','','account-toggle',account.enabled?'danger':'')}</div></td></tr>`);
@@ -246,6 +247,9 @@ function form(item = {}) {
       <div class="wide">${catalogSelect('实例规格','flavor','请先选择资源池',true)}</div>
       <p class="catalog-meta wide" id="flavor-meta" aria-live="polite" hidden></p>
       <div class="catalog-notice wide" id="flavor-notice" hidden><p class="error-text" role="status"></p>${btn('重试','','catalog-retry')}</div>
+      ${mode === 'live' && data.wecomConfigured ? `<div class="wide notify-field">
+        <label class="notify-option"><input type="checkbox" name="notifyRestock" aria-describedby="notify-help" ${item.notifyRestock?'checked':''}>恢复有货时发送企微通知</label>
+        <small id="notify-help" class="field-hint">库存从售罄变为有货时，向已配置的企业微信群推送。</small></div>` : ''}
       <input type="hidden" name="region"><input type="hidden" name="cpu"><input type="hidden" name="ram">
     </div><p id="form-error" class="error-text" role="alert" hidden></p></div>
     <div class="dialog-footer">${btn('取消','','close')}<button type="submit" class="btn primary" disabled>保存监控</button></div></form>`,'');
@@ -390,7 +394,8 @@ function setupCatalogPicker(formElement,item,pickerMode) {
 }
 function details(item) {
   const status = shownStatus(item);
-  dialog('监控详情',`<div class="dialog-body"><p><strong>${e(item.flavor)}</strong> · ${e(item.region)}${item.zone?` · ${e(item.zone)}`:''}</p><p><span class="pill ${status}">${statuses[status]}</span> · 最近检查 ${date(item.checkedAt)}</p>${item.detail? `<p>${e(item.detail)}</p>`:''}</div>`,`<div class="dialog-footer" data-id="${item.id}">${canEdit() ? btn('删除','','delete','danger') + btn(item.enabled?'暂停':'恢复','','toggle') + btn('编辑','','edit','primary') : btn('关闭','','close')}</div>`);
+  const notice = mode === 'live' && canEdit() && data.wecomConfigured ? `<p>企微补货通知${item.notifyRestock?'已开启':'已关闭'}</p>` : '';
+  dialog('监控详情',`<div class="dialog-body"><p><strong>${e(item.flavor)}</strong> · ${e(item.region)}${item.zone?` · ${e(item.zone)}`:''}</p><p><span class="pill ${status}">${statuses[status]}</span> · 最近检查 ${date(item.checkedAt)}</p>${item.detail? `<p>${e(item.detail)}</p>`:''}${notice}</div>`,`<div class="dialog-footer" data-id="${item.id}">${canEdit() ? btn('删除','','delete','danger') + btn(item.enabled?'暂停':'恢复','','toggle') + btn('编辑','','edit','primary') : btn('关闭','','close')}</div>`);
 }
 
 function credentialsForm() {
@@ -461,6 +466,8 @@ document.addEventListener('submit',async event=>{
   if (formElement.id !== 'monitor-form') return;
   event.preventDefault();
   const values = Object.fromEntries(new FormData(formElement));
+  const notify = formElement.elements.namedItem('notifyRestock');
+  if (notify) values.notifyRestock = notify.checked;
   const submit = formElement.querySelector('button[type="submit"]');
   const errorBox = formElement.querySelector('#form-error');
   submit.disabled = true;

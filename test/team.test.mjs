@@ -141,6 +141,79 @@ test('scheduled inventory checks respect the saved interval and record confirmed
   }
 });
 
+test('WeCom sends only confirmed restocks for opted-in monitors and claims the test once',async ()=>{
+  const {db,env,request,login} = await setup();
+  const realFetch = globalThis.fetch;
+  const webhook = 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=00000000-0000-4000-8000-000000000000';
+  const messages = [];
+  let available = true;
+  let rejectTest = false;
+  globalThis.fetch = async (url,options)=>{
+    const payload = JSON.parse(options.body);
+    if (url === webhook) {
+      assert.equal(options.redirect,'manual');
+      assert.equal(payload.msgtype,'text');
+      messages.push(payload.text.content);
+      return Response.json({errcode:rejectTest ? 45009 : 0});
+    }
+    assert.match(url,/^https:\/\/ctecs-global\.ctapi\.ctyun\.cn\//);
+    return Response.json({statusCode:800,returnObj:{flavorList:[{flavorName:payload.flavorName,available}]}});
+  };
+  try {
+    env.CTYUN_AK = 'fixture-ak';
+    env.CTYUN_SK = 'fixture-sk';
+    const admin = await login('admin',adminPassword);
+    const item = {region:'华东1',regionId:'east',zone:'east1',flavor:'c7.notice',notifyRestock:true};
+    env.WECOM_WEBHOOK_URL = webhook.replace('.com/','.com.invalid/');
+    assert.equal((await request('/api/monitors','POST',item,admin)).status,409);
+    env.WECOM_WEBHOOK_URL = webhook;
+    const saved = await request('/api/monitors','POST',item,admin);
+    assert.equal(saved.status,201);
+    const {id} = await saved.json();
+    assert.equal((await request('/api/monitors','POST',{...item,flavor:'c7.silent',notifyRestock:undefined},admin)).status,201);
+    const dashboard = await (await request('/api/dashboard','GET',null,admin)).text();
+    assert.equal(JSON.parse(dashboard).wecomConfigured,true);
+    assert.doesNotMatch(dashboard,/qyapi|00000000-0000-4000/);
+    let scheduledTime = Math.floor(Date.now()/300000)*300000;
+    async function check() {
+      await worker.scheduled({scheduledTime},env);
+      scheduledTime += 300000;
+    }
+    await check();
+    available = false;
+    await check();
+    available = null;
+    await check();
+    assert.deepEqual(messages,[]);
+    available = true;
+    await check();
+    await check();
+    assert.equal(messages.length,1);
+    assert.match(messages[0],/c7\.notice\n资源池：华东1\n可用区：east1\n检查时间：.*北京时间/);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM wecom_outbox WHERE outcome='sent'").get().count,1);
+
+    assert.equal((await request(`/api/monitors/${id}`,'PATCH',{...item,notifyRestock:false},admin)).status,200);
+    available = false;
+    await check();
+    available = true;
+    await check();
+    assert.equal(messages.length,1);
+
+    rejectTest = true;
+    db.prepare('INSERT INTO wecom_outbox(id,nextAttemptAt) VALUES (?,?)').run('fixture-test',0);
+    await check();
+    await check();
+    assert.equal(messages.length,2);
+    assert.match(messages[1],/^【云栈测试】/);
+    const testJob = db.prepare("SELECT attempts,outcome FROM wecom_outbox WHERE id='fixture-test'").get();
+    assert.equal(testJob.attempts,1);
+    assert.equal(testJob.outcome,'wecom_45009');
+  } finally {
+    globalThis.fetch = realFetch;
+    db.close();
+  }
+});
+
 test('catalog lists authorized pools, named zones and sold-out flavors',async ()=>{
   const {db,env,request,login} = await setup();
   const nativeFetch = globalThis.fetch;
