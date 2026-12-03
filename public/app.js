@@ -91,8 +91,8 @@ function heading(title, lead, actions = '') {
 function hero() {
   const demo = mode === 'demo';
   const connected = data.connected;
-  const title = demo ? '当前为演示环境' : connected ? '天翼云数据源已配置' : '连接天翼云数据源';
-  const description = demo ? '下方为示例库存与变动记录。连接天翼云后即可跟踪实际可售状态。' : connected ? '查询结果来自天翼云。所有时间均为北京时间。' : '在监控设置中连接只读 API 凭据，然后添加需要跟踪的规格。';
+  const title = demo ? '当前为演示环境' : connected ? '天翼云数据源已配置' : canEdit() ? '连接天翼云数据源' : '等待数据源接入';
+  const description = demo ? '下方为示例库存与变动记录。连接天翼云后即可跟踪实际可售状态。' : connected ? '查询结果来自天翼云。所有时间均为北京时间。' : canEdit() ? '在监控设置中连接只读 API 凭据，然后添加需要跟踪的规格。' : '管理员连接天翼云后，此处会显示实时库存。';
   return `<section class="hero"><div class="hero-content"><div class="hero-icon">${icon(demo ? 'activity' : 'cloud')}</div><div><strong>${title}</strong><p>${description}</p></div></div>${canEdit() ? btn(connected && !demo ? '监控设置' : '配置数据源','settings','settings') : ''}</section>`;
 }
 function stats() {
@@ -123,10 +123,10 @@ function tableContent() {
   if (!items.length) {
     return `<div class="empty">${data.monitors.length ? '没有符合筛选条件的规格。' : `还没有监控规格。${canEdit() ? `<br>${btn('添加第一个监控','plus','add','primary')}` : ''}`}</div>`;
   }
-  return `<div class="table-scroll"><table><thead><tr><th>实例规格</th><th>地域 / 可用区</th><th>库存状态</th><th>最近检查</th><th>操作</th></tr></thead><tbody>${displayed.map(item=>{
+  return `<div class="table-scroll"><table class="inventory-table"><thead><tr><th>实例规格</th><th>地域 / 可用区</th><th>库存状态</th><th class="checked-col">最近检查</th><th>操作</th></tr></thead><tbody>${displayed.map(item=>{
     const status = shownStatus(item);
     const spec = item.cpu && item.ram ? `${e(item.cpu)} vCPU · ${e(item.ram)} GiB` : '';
-    return `<tr><td><div class="resource"><span class="resource-icon purple">${icon('server')}</span><div><strong>${e(item.flavor)}</strong>${spec ? `<small>${spec}</small>` : ''}</div></div></td><td><div class="location"><strong>${e(item.region)}</strong><small>${e(item.zone || '全部可用区')}</small></div></td><td><span class="pill ${status}" title="${e(item.detail)}">${statuses[status]}</span></td><td class="time" title="${e(date(item.checkedAt))}">${time(item.checkedAt)}</td><td class="row-actions"><button type="button" class="icon-button" data-act="details" data-id="${item.id}" title="查看监控" aria-label="查看 ${e(item.flavor)} 监控">${icon('dots')}</button></td></tr>`;
+    return `<tr><td><div class="resource"><span class="resource-icon purple">${icon('server')}</span><div><strong>${e(item.flavor)}</strong>${spec ? `<small>${spec}</small>` : ''}</div></div></td><td><div class="location"><strong>${e(item.region)}</strong><small>${e(item.zone || '全部可用区')}</small></div></td><td><span class="pill ${status}" title="${e(item.detail)}">${statuses[status]}</span></td><td class="time checked-col" title="${e(date(item.checkedAt))}">${time(item.checkedAt)}</td><td class="row-actions"><button type="button" class="icon-button" data-act="details" data-id="${item.id}" title="查看监控" aria-label="查看 ${e(item.flavor)} 监控">${icon('dots')}</button></td></tr>`;
   }).join('')}</tbody></table></div><div class="table-footer"><span>显示 ${displayed.length} / ${items.length} 个监控项</span><span>北京时间</span></div>`;
 }
 function timeline(full) {
@@ -139,14 +139,16 @@ function settings() {
   return `${heading(titles.settings,'管理库存数据源与后台检查频率。')}
     <section class="panel settings-panel"><h2>数据源</h2><p>${mode==='demo'?'当前使用演示数据。实际监控项在实时模式中单独保存。':enabled?'已配置天翼云 API 凭据。查询结果以接口实际响应为准。':'尚未配置天翼云 API 凭据。'}</p>
     <div class="actions">${mode==='demo' ? btn('进入实时监控','cloud','live','primary') : btn('返回演示','layout','demo')}${link('天翼云访问密钥说明','https://www.ctyun.cn/document/11071117/11092506')}</div></section>
-    <section class="panel settings-panel"><h2>后台检查</h2><p>${data.poller ? `后台每 ${data.interval} 分钟检查到期的实时监控项，关闭页面也会继续。` : '当前部署支持手动检查。关闭页面后的自动检查取决于后台调度是否已配置。'}</p><p>最近后台检查 ${data.lastRun ? date(data.lastRun) : '暂无记录'}。所有时间均为北京时间。</p></section>
+    <section class="panel settings-panel"><h2>后台检查</h2><p>关闭页面后，后台也会按检查间隔更新已启用的实时监控项。</p>
+    <form id="interval-form" class="interval-form"><label>检查间隔（分钟）<input name="minutes" type="number" min="5" max="1440" step="5" value="${data.interval}" required></label><button type="submit" class="btn primary">保存间隔</button></form>
+    <p>可设置 5–1440 分钟，按 5 分钟递增。最近检查 ${data.lastRun ? date(data.lastRun) : '暂无记录'}（北京时间）。</p></section>
     <section class="panel settings-panel"><h2>天翼云凭据</h2><p>${data.canConfigure ? '填写具有弹性云主机查询权限的天翼云 Access Key 和 Secret Key。凭据加密保存。' : '通过服务端环境变量 <code>CTYUN_AK</code> 和 <code>CTYUN_SK</code> 配置有查询权限的 API 密钥。'}</p><p>监控的是接口报告的可售状态。实际下单还取决于账号资格、配额和结算条件。</p>${data.canConfigure ? `<div class="actions">${btn(data.savedCredentials?'更新 API 凭据':'连接 API 凭据','settings','credentials','primary')}${data.savedCredentials ? btn('移除凭据','','remove-credentials','danger') : ''}</div>` : ''}</section>`;
 }
 function accountPanel() {
-  const rows = accounts.map(account=>`<tr><td><strong>${e(account.username)}</strong></td><td>查看者</td><td><span class="pill ${account.enabled ? 'available' : 'paused'}">${account.enabled?'已启用':'已停用'}</span></td><td class="time">${date(account.createdAt)}</td><td><div class="account-actions" data-account="${e(account.username)}">${btn('重置密码','','account-reset')}${btn(account.enabled?'停用':'启用','','account-toggle',account.enabled?'danger':'')}</div></td></tr>`);
+  const rows = accounts.map(account=>`<tr><td><strong>${e(account.username)}</strong></td><td class="role-col">查看者</td><td><span class="pill ${account.enabled ? 'available' : 'paused'}">${account.enabled?'已启用':'已停用'}</span></td><td class="time checked-col">${date(account.createdAt)}</td><td><div class="account-actions" data-account="${e(account.username)}">${btn('重置密码','','account-reset')}${btn(account.enabled?'停用':'启用','','account-toggle',account.enabled?'danger':'')}</div></td></tr>`);
   return `${heading(titles.accounts,'创建同事的独立登录账号，所有账号查看同一份实时库存。',btn('添加同事','plus','account-add','primary'))}
     <section class="panel"><div class="panel-head"><div><h2>同事账号</h2><p>同事可以查看库存与变动记录，管理员负责监控和账号维护。</p></div></div>
-    ${rows.length ? `<div class="table-scroll"><table><thead><tr><th>账号</th><th>权限</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '<div class="empty">还没有同事账号。</div>'}</section>`;
+    ${rows.length ? `<div class="table-scroll"><table class="accounts-table"><thead><tr><th>账号</th><th class="role-col">权限</th><th>状态</th><th class="checked-col">创建时间</th><th>操作</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '<div class="empty">还没有同事账号。</div>'}</section>`;
 }
 function accountForm(username = '') {
   const title = username ? '重置同事密码' : '添加同事账号';
@@ -253,6 +255,18 @@ function credentialsForm() {
 
 document.addEventListener('submit',async event=>{
   const formElement = event.target;
+  if (formElement.id === 'interval-form') {
+    event.preventDefault();
+    const submit = formElement.querySelector('[type="submit"]');
+    submit.disabled = true;
+    try {
+      await api('settings','PUT',{minutes:Number(new FormData(formElement).get('minutes'))});
+      await load();
+      toast('检查间隔已保存');
+    } catch (error) { toast(error.message); }
+    finally { submit.disabled = false; }
+    return;
+  }
   if (['login-form','account-form','password-form'].includes(formElement.id)) {
     event.preventDefault();
     const id = formElement.id.split('-')[0];
@@ -406,7 +420,7 @@ function filter(event) {
   document.querySelector('#table-content').innerHTML = tableContent();
 }
 main.addEventListener('input',event=>{ if (event.target.id === 'search') filter(event); });
-main.addEventListener('change',filter);
+main.addEventListener('change',event=>{if (event.target.id === 'region' || event.target.id === 'status') filter(event);});
 document.querySelector('#source').addEventListener('click',()=>location.hash='settings');
 document.querySelector('#bell').addEventListener('click',()=>location.hash='activity');
 document.querySelector('#menu').addEventListener('click',()=>sidebar.classList.toggle('open'));

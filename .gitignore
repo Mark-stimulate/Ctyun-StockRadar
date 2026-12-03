@@ -6,3 +6,4 @@
 .cloudflare/
 dist/
 node_modules/
+/src/generated-assets.mjs

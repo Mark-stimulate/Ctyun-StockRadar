@@ -45,7 +45,20 @@ async function configureCredentials(request,env,scope) {
     .bind(key,toBase64(iv)+':'+toBase64(ciphertext)).run();
   return json({saved:true});
 }
-const interval = env => Math.max(1, Math.min(1440, Math.floor(Number(env.MONITOR_INTERVAL_MINUTES) || 5)));
+const intervalKey = 'checkIntervalMinutes';
+const validInterval = minutes => Number.isInteger(minutes) && minutes>=5 && minutes<=1440 && minutes%5===0;
+async function interval(env) {
+  const row = await env.DB.prepare('SELECT value FROM metadata WHERE key=?').bind(intervalKey).first();
+  const value = Number(row?.value || env.MONITOR_INTERVAL_MINUTES);
+  return validInterval(value) ? value : 5;
+}
+async function saveInterval(request,env) {
+  const input = await readJson(request);
+  if (!validInterval(input?.minutes)) return fail(400,'检查间隔需为 5–1440 分钟，且为 5 的倍数。');
+  await env.DB.prepare('INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+    .bind(intervalKey,String(input.minutes)).run();
+  return json({minutes:input.minutes});
+}
 const present = row => ({
   id:row.id, flavor:row.flavor, region:row.region, regionId:row.regionId, zone:row.zone,
   cpu:row.cpu, ram:row.ram, enabled:Boolean(row.enabled), status:row.status,
@@ -88,14 +101,15 @@ async function dashboard(env,scope,mode,role) {
   if (mode === 'demo' && !(await db.prepare('SELECT value FROM metadata WHERE key=?').bind(seedKey).first())) {
     await seedDemo(db,scope);
   }
-  const [monitors,events,last,saved] = await Promise.all([
+  const [monitors,events,last,saved,minutes] = await Promise.all([
     rows(db.prepare('SELECT * FROM monitors WHERE scope=? AND mode=? ORDER BY createdAt DESC, id').bind(scope,mode)),
     rows(db.prepare('SELECT flavor,region,zone,status,at FROM events WHERE scope=? AND mode=? ORDER BY at DESC LIMIT 100').bind(scope,mode)),
-    db.prepare('SELECT value FROM metadata WHERE key IN (?,?) ORDER BY CAST(value AS INTEGER) DESC LIMIT 1').bind('lastBackgroundRun:'+scope,'lastBackgroundRun').first(),
+    db.prepare('SELECT value FROM metadata WHERE key=?').bind('lastBackgroundRun:'+scope).first(),
     db.prepare('SELECT key FROM metadata WHERE key=?').bind(credentialKey(scope)).first(),
+    interval(env),
   ]);
   return json({monitors:monitors.map(present),events,connected:Boolean(saved || envCredentials(env)),savedCredentials:role === 'admin' && Boolean(saved),canConfigure:role === 'admin' && Boolean(env.MONITOR_SECRET_KEY),
-    interval:interval(env),poller:true,lastRun:last ? Number(last.value) : null});
+    interval:minutes,lastRun:last ? Number(last.value) : null});
 }
 
 function normalize(input,mode) {
@@ -132,75 +146,65 @@ async function mutate(request,env,scope,mode,id) {
   try {
     if (existing) {
       const changed = item.flavor.toLowerCase() !== existing.flavor.toLowerCase() || item.regionId !== existing.regionId || item.zone.toLowerCase() !== existing.zone.toLowerCase();
-      const reset = changed ? ",status='unknown',confirmed=NULL,checkedAt=NULL,detail='',lease=NULL,leaseUntil=0" : '';
+      const reset = changed ? ",status='unknown',confirmed=NULL,checkedAt=NULL,scheduleAnchor=NULL,detail='',lease=NULL,leaseUntil=0" : '';
       await db.prepare(`UPDATE monitors SET flavor=?,region=?,regionId=?,zone=?,cpu=?,ram=?${reset} WHERE id=?`).bind(...fields,id).run();
       return json({id});
     }
     const monitorId = crypto.randomUUID();
     const saved = await db.prepare(`INSERT INTO monitors (id,scope,mode,flavor,region,regionId,zone,cpu,ram,createdAt)
-      SELECT ?,?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM monitors WHERE scope=? AND mode=?) < 50`)
+      SELECT ?,?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM monitors WHERE scope=? AND mode=?) < 40`)
       .bind(monitorId,scope,mode,...fields,Date.now(),scope,mode).run();
-    return saved.meta.changes ? json({id:monitorId},201) : fail(409,'每种模式最多保存 50 个监控项。');
+    return saved.meta.changes ? json({id:monitorId},201) : fail(409,'每种模式最多保存 40 个监控项。');
   } catch (error) {
     if (String(error).includes('UNIQUE constraint failed')) return fail(409,'该资源池和可用区已配置此规格。');
     throw error;
   }
 }
 
-async function checkOne(env,monitor,cutoff,secrets) {
-  const db = env.DB;
-  const now = Date.now();
-  const lease = crypto.randomUUID();
-  const claim = await db.prepare(`UPDATE monitors SET lease=?,leaseUntil=? WHERE id=? AND enabled=1 AND leaseUntil<=?
-    AND (checkedAt IS NULL OR checkedAt<=?) RETURNING *`).bind(lease,now+60000,monitor.id,now,cutoff).first();
-  if (!claim) return null;
-  const result = claim.mode === 'demo'
-    ? {status:claim.status === 'unknown' ? 'available' : claim.status,detail:'演示库存结果。'}
-    : await lookup(claim,secrets);
-  const confirmed = ['available','soldout'].includes(result.status);
-  const at = Date.now();
-  const statements = [];
-  if (confirmed) {
-    statements.push(db.prepare(`INSERT INTO events (id,scope,mode,flavor,region,zone,status,at)
-      SELECT ?,scope,mode,flavor,region,zone,?,? FROM monitors WHERE id=? AND lease=? AND (confirmed IS NULL OR confirmed<>?)`)
-      .bind(crypto.randomUUID(),result.status,at,claim.id,lease,result.status));
-  }
-  statements.push(db.prepare(`UPDATE monitors SET status=?,confirmed=COALESCE(?,confirmed),detail=?,checkedAt=?,lease=NULL,leaseUntil=0
-    WHERE id=? AND lease=?`).bind(result.status,confirmed ? result.status : null,result.detail,at,claim.id,lease));
-  const results = await db.batch(statements);
-  return results.at(-1).meta.changes ? result.status : null;
+function demoCheck(monitor) {
+  return {status:monitor.status === 'unknown' ? 'available' : monitor.status,detail:'演示库存结果。'};
 }
 
-export async function runChecks(env, {scope = null, mode = 'live', due = false} = {}) {
-  const personal = mode === 'live' && scope ? await credentials(env,scope) : null;
-  if (mode === 'live' && scope && !personal) return {checked:0,failed:0,needsCredentials:true};
+export async function runChecks(env,{mode='live',scheduledTime=null}={}) {
+  const due = Number.isFinite(scheduledTime);
   const db = env.DB;
-  const cutoff = Date.now() - (due ? interval(env)*60000 : mode === 'live' ? 10000 : 0);
-  const monitors = await rows(db.prepare(`SELECT monitors.id, monitors.scope FROM monitors
-    WHERE mode=? AND (? IS NULL OR scope=?) AND enabled=1 AND leaseUntil<=?
-    AND (checkedAt IS NULL OR checkedAt<=?)
-    AND (? OR EXISTS (SELECT 1 FROM metadata WHERE key='ctyun-credentials:' || monitors.scope))
-    ORDER BY checkedAt,createdAt LIMIT 10`)
-    .bind(mode,scope,scope,Date.now(),cutoff,Number(mode==='demo' || Boolean(personal || envCredentials(env)))));
-  const selected = new Map();
-  for (const monitor of monitors) {
-    if (!selected.has(monitor.scope)) selected.set(monitor.scope,mode === 'live' ? (personal || await credentials(env,monitor.scope)) : null);
+  const scope = teamScope;
+  const secrets = mode === 'live' ? await credentials(env,scope) : null;
+  if (mode === 'live' && !secrets) return {checked:0,failed:0,needsCredentials:true};
+  const now = Date.now();
+  const clock = due ? 'COALESCE(scheduleAnchor,checkedAt)' : 'checkedAt';
+  const cutoff = due ? scheduledTime - await interval(env)*60000 : now - (mode === 'live' ? 10000 : 0);
+  const lease = crypto.randomUUID();
+  const monitors = await rows(db.prepare(`UPDATE monitors SET lease=?,leaseUntil=? WHERE id IN (
+    SELECT id FROM monitors WHERE scope=? AND mode=? AND enabled=1 AND leaseUntil<=?
+    AND (${clock} IS NULL OR ${clock}<=?) ORDER BY checkedAt,createdAt LIMIT 40
+  ) RETURNING *`).bind(lease,now+120000,scope,mode,now,cutoff));
+
+  const results = [];
+  for (let index=0; index<monitors.length; index+=5) {
+    const next = await Promise.all(monitors.slice(index,index+5).map(async monitor=>{
+      const outcome = mode === 'demo' ? demoCheck(monitor) : await lookup(monitor,secrets);
+      const confirmed = ['available','soldout'].includes(outcome.status) ? outcome.status : null;
+      return {id:monitor.id,event:crypto.randomUUID(),confirmed,at:Date.now(),...outcome};
+    }));
+    results.push(...next);
   }
-  const statuses = [];
-  for (let index=0; index<monitors.length; index+=8) {
-    statuses.push(...await Promise.all(monitors.slice(index,index+8).map(monitor=>{
-      const secrets = selected.get(monitor.scope);
-      return mode === 'live' && !secrets ? null : checkOne(env,monitor,cutoff,secrets);
-    })));
+  const statements = [];
+  if (results.length) {
+    const payload = JSON.stringify(results);
+    const from = `WITH results AS (SELECT value->>'id' AS id,value->>'event' AS event,value->>'confirmed' AS confirmed,
+      value->>'status' AS status,value->>'at' AS at,value->>'detail' AS detail FROM json_each(?))`;
+    statements.push(db.prepare(`${from} INSERT INTO events (id,scope,mode,flavor,region,zone,status,at)
+      SELECT r.event,m.scope,m.mode,m.flavor,m.region,m.zone,r.status,r.at FROM monitors m JOIN results r ON m.id=r.id
+      WHERE m.lease=? AND r.confirmed IS NOT NULL AND (m.confirmed IS NULL OR m.confirmed<>r.confirmed)`).bind(payload,lease));
+    statements.push(db.prepare(`${from} UPDATE monitors SET status=r.status,confirmed=COALESCE(r.confirmed,monitors.confirmed),
+      detail=r.detail,checkedAt=r.at,scheduleAnchor=COALESCE(?,r.at),lease=NULL,leaseUntil=0
+      FROM results r WHERE monitors.id=r.id AND monitors.lease=?`).bind(payload,scheduledTime,lease));
   }
-  if (due) {
-    const keys = scope ? ['lastBackgroundRun:'+scope] : ['lastBackgroundRun',...Array.from(selected.keys(),scope=>'lastBackgroundRun:'+scope)];
-    const now = String(Date.now());
-    await db.batch(keys.map(key=>db.prepare(
-      'INSERT INTO metadata (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-    ).bind(key,now)));
-  }
-  return {checked:statuses.filter(Boolean).length,failed:statuses.filter(status=>status==='error').length};
+  if (due) statements.push(db.prepare(`INSERT INTO metadata(key,value) VALUES (?,?)
+    ON CONFLICT(key) DO UPDATE SET value=excluded.value`).bind('lastBackgroundRun:'+scope,String(Date.now())));
+  if (statements.length) await db.batch(statements);
+  return {checked:results.length,failed:results.filter(row=>row.status==='error').length};
 }
 
 export async function handleMonitorApi(request,env,actor) {
@@ -210,10 +214,11 @@ export async function handleMonitorApi(request,env,actor) {
   const mode = actor.role === 'admin' && url.searchParams.get('mode') === 'demo' ? 'demo' : 'live';
   if (path === '/api/dashboard' && request.method === 'GET') return dashboard(env,scope,mode,actor.role);
   if (actor.role !== 'admin') return fail(403,'只有管理员可以修改监控配置。');
+  if (path === '/api/settings' && request.method === 'PUT') return saveInterval(request,env);
   if (path === '/api/credentials' && ['PUT','DELETE'].includes(request.method)) return configureCredentials(request,env,scope);
   if (path === '/api/check' && request.method === 'POST') {
     if (!(await readJson(request))) return fail(400,'请求格式无效。');
-    const result = await runChecks(env,{scope,mode});
+    const result = await runChecks(env,{mode});
     return result.needsCredentials ? fail(409,'请先配置天翼云 API 凭据。') : json(result);
   }
   if (path === '/api/monitors' && request.method === 'POST') return mutate(request,env,scope,mode,null);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {readFile} from 'node:fs/promises';
+import {readdir,readFile} from 'node:fs/promises';
 import test from 'node:test';
 import worker from '../dist/worker.mjs';
 
@@ -10,9 +10,8 @@ const freshPassword = 'fixture-updated-secret';
 
 async function setup() {
   const db = new DatabaseSync(':memory:');
-  for (const file of ['0000_monitor.sql','0001_team_accounts.sql']) {
-    db.exec(await readFile(new URL('../migrations/'+file,import.meta.url),'utf8'));
-  }
+  const directory = new URL('../migrations/',import.meta.url);
+  for (const file of (await readdir(directory)).sort()) db.exec(await readFile(new URL(file,directory),'utf8'));
   const DB = {
     prepare(query) {
       const sql = db.prepare(query);
@@ -97,4 +96,47 @@ test('changing and resetting a password invalidates stale team sessions',async (
     assert.equal((await request('/api/session','DELETE',null,loggedIn)).status,200);
     assert.equal((await request('/api/dashboard','GET',null,loggedIn)).status,401);
   } finally { db.close(); }
+});
+
+test('scheduled inventory checks respect the saved interval and record confirmed changes once',async ()=>{
+  const {db,env,request,login} = await setup();
+  const realFetch = globalThis.fetch;
+  let inventory = true;
+  let calls = 0;
+  globalThis.fetch = async (url,options)=>{
+    assert.match(url,/^https:\/\/ctecs-global\.ctapi\.ctyun\.cn\//);
+    const req = JSON.parse(options.body);
+    assert.equal(req.regionID,'east');
+    const available = req.flavorName !== 'c7.unknown' ? inventory : null;
+    calls++;
+    return Response.json({statusCode:800,returnObj:{flavorList:[{flavorName:req.flavorName,available}]}});
+  };
+  try {
+    const admin = await login('admin',adminPassword);
+    assert.equal((await request('/api/settings','PUT',{minutes:12},admin)).status,400);
+    assert.equal((await request('/api/settings','PUT',{minutes:15},admin)).status,200);
+    assert.equal((await (await request('/api/dashboard','GET',null,admin)).json()).interval,15);
+    env.CTYUN_AK = 'fixture-ak';
+    env.CTYUN_SK = 'fixture-sk';
+    for (const flavor of ['c7.large.2','c7.unknown']) {
+      assert.equal((await request('/api/monitors','POST',{region:'验证资源池',flavor,regionId:'east'},admin)).status,201);
+    }
+    const scheduledTime = Math.floor(Date.now()/300000)*300000;
+    await worker.scheduled({scheduledTime},env);
+    let data = await (await request('/api/dashboard','GET',null,admin)).json();
+    assert.equal(data.monitors.find(row=>row.flavor==='c7.large.2').status,'available');
+    assert.equal(data.monitors.find(row=>row.flavor==='c7.unknown').status,'unknown');
+    assert.equal(data.events.length,1);
+    await worker.scheduled({scheduledTime:scheduledTime+10*60000},env);
+    assert.equal(calls,2);
+    inventory = false;
+    await worker.scheduled({scheduledTime:scheduledTime+15*60000},env);
+    data = await (await request('/api/dashboard','GET',null,admin)).json();
+    assert.equal(calls,4);
+    assert.equal(data.events.length,2);
+    assert.equal(data.events[0].status,'soldout');
+  } finally {
+    globalThis.fetch = realFetch;
+    db.close();
+  }
 });

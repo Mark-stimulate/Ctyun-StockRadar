@@ -1,5 +1,5 @@
 import {actorFor,changePassword,cleanExpiredSessions,handleAccounts,handleSession} from './auth.mjs';
-import {handleMonitorApi,runChecks,teamScope} from './monitor.mjs';
+import {handleMonitorApi,runChecks} from './monitor.mjs';
 import {fail} from './http.mjs';
 import {serveAsset} from './static.mjs';
 
@@ -25,7 +25,7 @@ export default {
     }
   },
   async scheduled(controller,env) {
-    const result = await runChecks(env,{scope:teamScope,due:true});
+    const result = await runChecks(env,{scheduledTime:controller.scheduledTime});
     if (new Date(controller.scheduledTime).getUTCMinutes() === 0) await cleanExpiredSessions(env);
     if (result.failed) console.warn({message:'库存查询失败',checked:result.checked,failed:result.failed});
   },

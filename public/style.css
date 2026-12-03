@@ -154,3 +154,17 @@ dialog::backdrop{background:#18213b80}
 .profile #profile-name{overflow:hidden;text-overflow:ellipsis}
 .account-actions{display:flex;gap:5px;justify-content:flex-end}
 .account-actions .btn{min-height:31px;font-size:12px;padding:5px 8px}
+.interval-form{display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin-top:14px}
+.interval-form label{display:grid;gap:5px;font-size:14px;font-weight:600}
+.interval-form input{width:150px;height:39px;border:1px solid #dfe4ef;border-radius:7px;padding:0 10px;color:#303b55}
+.source:disabled{cursor:default;opacity:1}
+@media(max-width:520px){
+  .inventory-table .checked-col,.accounts-table .checked-col,.accounts-table .role-col{display:none}
+  .inventory-table .resource-icon{display:none}
+  .inventory-table th,.inventory-table td,.accounts-table th,.accounts-table td{padding-inline:7px}
+  .inventory-table th:first-child,.inventory-table td:first-child,.accounts-table th:first-child,.accounts-table td:first-child{padding-left:12px}
+  .inventory-table th:last-child,.inventory-table td:last-child,.accounts-table th:last-child,.accounts-table td:last-child{padding-right:10px}
+  .inventory-table .resource strong,.inventory-table .location strong,.inventory-table .location small,.accounts-table td:first-child strong{display:block;max-width:26vw;overflow:hidden;text-overflow:ellipsis}
+  .inventory-table .row-actions .icon-button{width:34px;height:38px}
+  .accounts-table .account-actions{flex-wrap:wrap}
+}

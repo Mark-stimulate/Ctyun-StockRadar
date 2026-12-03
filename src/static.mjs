@@ -1,4 +1,4 @@
-import files from '../.cloudflare/assets.mjs';
+import files from './generated-assets.mjs';
 
 export function serveAsset(request,url) {
   const path = url.pathname === '/index.html' ? '/' : url.pathname;

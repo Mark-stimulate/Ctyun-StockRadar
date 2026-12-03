@@ -11,7 +11,9 @@ export default defineConfig({
     env:{
       DB:bindings.d1({name:'ctyun-stockradar',id:process.env.STOCK_D1_ID}),
       MONITOR_INTERVAL_MINUTES:bindings.text('5'),
+      ADMIN_PASSWORD:bindings.secret(),
+      MONITOR_SECRET_KEY:bindings.secret(),
     },
-    triggers:[triggers.scheduled({schedule:'* * * * *'})],
+    triggers:[triggers.scheduled({schedule:'*/5 * * * *'})],
   },
 });

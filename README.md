@@ -21,7 +21,7 @@ npm run deploy
 | `ADMIN_PASSWORD` | 管理员登录密码。默认账号为 `admin`，密码长度需为 12–128 个字符。 |
 | `MONITOR_SECRET_KEY` | 用于加密界面录入的天翼云 AK/SK。首次部署时生成 32 字节随机值并使用 Base64 编码，例如运行 `openssl rand -base64 32`。保留此值，以便继续读取已保存的密钥。 |
 
-也可以直接设置 `CTYUN_AK` 和 `CTYUN_SK` 两个 Secret 作为服务端数据源。监控间隔可在 `cloudflare.config.ts` 中调整。默认每个监控项间隔约 5 分钟，每次后台调度处理最多 10 个到期项。
+也可以直接设置 `CTYUN_AK` 和 `CTYUN_SK` 两个 Secret 作为服务端数据源。监控默认每 5 分钟检查。管理员可在「监控设置」自定义 5–1440 分钟的间隔，按 5 分钟递增。团队最多同时监控 40 项规格。
 
 ## 使用
 
