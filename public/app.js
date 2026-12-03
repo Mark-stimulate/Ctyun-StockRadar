@@ -229,17 +229,164 @@ function dialog(title, body, footer) {
   document.querySelector('#modal-content').innerHTML = `<div class="dialog-head"><h2 id="dialog-title">${title}</h2><button type="button" class="icon-button" data-act="close" aria-label="关闭">${icon('close')}</button></div>${body}${footer}`;
   if (!modal.open) modal.showModal();
 }
+function catalogSelect(label,name,placeholder,required = false) {
+  return `<label>${label}<span class="select-wrap catalog-select"><select name="${name}" ${required?'required':''} disabled><option value="">${placeholder}</option></select><span>${icon('chevron')}</span></span></label>`;
+}
+
 function form(item = {}) {
-  const field = (label,key,{placeholder='',required=false,wide=false,type='text'}={}) => `<label class="${wide?'wide':''}">${label}<input type="${type}" name="${key}" value="${e(item[key])}" placeholder="${placeholder}" ${type==='number'?'min="1" max="16384"':'maxlength="100"'} ${required?'required':''}></label>`;
   dialog(item.id ? '编辑监控' : '添加监控',
-    `<form id="monitor-form" data-id="${item.id || ''}"><div class="dialog-body"><p>${mode==='demo'?'此监控保存在演示模式。':'填写天翼云规格编码和资源池 ID。填写可用区编码可限定查询范围。'}</p><div class="form-grid">
-    ${field('实例规格编码','flavor',{placeholder:'例如 c7.large.2',required:true,wide:true})}
-    ${field('地域名称','region',{placeholder:'例如 华东1',required:true})}
-    ${field('资源池 ID（regionID）','regionId',{required:mode==='live'})}
-    ${field('可用区编码（选填）','zone',{wide:true})}
-    ${field('vCPU（选填）','cpu',{type:'number'})}
-    ${field('内存 GiB（选填）','ram',{type:'number'})}
-    </div><p id="form-error" class="error-text" role="alert" hidden></p></div><div class="dialog-footer">${btn('取消','','close')}<button type="submit" class="btn primary">保存监控</button></div></form>`,'');
+    `<form id="monitor-form" data-id="${item.id || ''}"><div class="dialog-body">
+    ${mode === 'demo' ? '<p>此监控保存在演示模式。</p>' : ''}
+    <div class="form-grid catalog-grid">
+      ${catalogSelect('资源池','regionId','正在加载资源池…',true)}
+      ${catalogSelect('可用区','zone','请先选择资源池')}
+      <div class="catalog-notice wide" id="pool-notice" hidden><p class="error-text" role="status"></p>
+        ${btn('重试','','catalog-retry')}${btn('连接天翼云','','catalog-settings')}</div>
+      <label class="wide">搜索实例规格<input type="search" id="flavor-search" placeholder="例如 p8a.6xlarge.4" autocomplete="off" maxlength="100" disabled></label>
+      <div class="wide">${catalogSelect('实例规格','flavor','请先选择资源池',true)}</div>
+      <p class="catalog-meta wide" id="flavor-meta" aria-live="polite" hidden></p>
+      <div class="catalog-notice wide" id="flavor-notice" hidden><p class="error-text" role="status"></p>${btn('重试','','catalog-retry')}</div>
+      <input type="hidden" name="region"><input type="hidden" name="cpu"><input type="hidden" name="ram">
+    </div><p id="form-error" class="error-text" role="alert" hidden></p></div>
+    <div class="dialog-footer">${btn('取消','','close')}<button type="submit" class="btn primary" disabled>保存监控</button></div></form>`,'');
+  setupCatalogPicker(document.querySelector('#monitor-form'),item,mode);
+}
+
+function setupCatalogPicker(formElement,item,pickerMode) {
+  const {regionId,zone,flavor,region,cpu,ram} = formElement.elements;
+  const search = formElement.querySelector('#flavor-search');
+  const meta = formElement.querySelector('#flavor-meta');
+  const save = formElement.querySelector('[type="submit"]');
+  const notices = ['pool-notice','flavor-notice'].map(id=>formElement.querySelector('#'+id));
+  const current = () => formElement.isConnected && modal.open;
+  const endpoint = (kind,params = {}) => api('catalog/'+kind+'?'+new URLSearchParams({mode:pickerMode,...params}));
+  let flavors = [];
+  let phase = 0;
+  const setOptions = (field,items,placeholder,selected) => {
+    field.replaceChildren(...(placeholder === null ? [] : [new Option(placeholder,'')]),...items.map(row=>new Option(row.name,row.id)));
+    field.value = items.some(row=>row.id === selected) ? selected : '';
+    field.disabled = !items.length;
+  };
+  function notice(index,message = '',retry,connect = false) {
+    const box = notices[index];
+    box.hidden = !message;
+    box.querySelector('p').textContent = message;
+    const retryButton = box.querySelector('[data-act="catalog-retry"]');
+    retryButton.hidden = !retry;
+    retryButton.onclick = retry ?? null;
+    const settings = box.querySelector('[data-act="catalog-settings"]');
+    if (settings) settings.hidden = !connect;
+  }
+  const status = value => value === true ? '有货' : value === false ? '售罄' : '';
+  function updateSelectedFlavor() {
+    const chosen = flavors.find(row=>row.id === flavor.value);
+    const original = flavor.value === item.flavor && regionId.value === item.regionId && zone.value === (item.zone || '');
+    cpu.value = chosen?.cpu ?? (original ? (item.cpu ?? '') : '');
+    ram.value = chosen?.ram ?? (original ? (item.ram ?? '') : '');
+    meta.hidden = !flavor.value;
+    meta.textContent = chosen ? (cpu.value && ram.value ? `${cpu.value} vCPU · ${ram.value} GiB 内存` : '') : '选用此编码后，云栈会按所选范围查询库存。';
+    if (!meta.textContent) meta.hidden = true;
+    save.disabled = !regionId.value || !flavor.value;
+  }
+  function showFlavors(selected = flavor.value) {
+    const term = search.value.trim();
+    const lower = term.toLowerCase();
+    const items = flavors.filter(row=>row.name.toLowerCase().includes(lower)).map(row=>({
+      id:row.id,name:status(row.available) ? `${row.name} · ${status(row.available)}` : row.name,
+    }));
+    const code = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$/;
+    if (code.test(term) && !items.some(row=>row.id.toLowerCase() === lower) && (!items.length || term.includes('.'))) {
+      items.push({id:term,name:`使用规格编码 ${term}`});
+    }
+    if (selected && !term && !items.some(row=>row.id === selected)) items.unshift({id:selected,name:`${selected}（当前监控）`});
+    setOptions(flavor,items,items.length ? '选择实例规格' : '没有匹配项，可输入完整规格编码',selected);
+    if (items.length) flavor.disabled = false;
+    updateSelectedFlavor();
+  }
+  async function loadFlavors(preferred = '') {
+    const version = ++phase;
+    flavors = [];
+    setOptions(flavor,[],'正在加载实例规格…');
+    search.disabled = true;
+    notice(1);
+    updateSelectedFlavor();
+    try {
+      const result = await endpoint('flavors',{regionId:regionId.value,zone:zone.value});
+      if (!current() || version !== phase) return;
+      flavors = result.items;
+    } catch (error) {
+      if (!current() || version !== phase) return;
+      notice(1,error.message,()=>loadFlavors(preferred));
+    }
+    if (!current() || version !== phase) return;
+    search.disabled = false;
+    showFlavors(preferred);
+  }
+  async function loadZones(keepOriginal) {
+    const version = ++phase;
+    const originalZone = keepOriginal ? (item.zone || '') : '';
+    const originalFlavor = keepOriginal ? item.flavor : '';
+    region.value = regionId.selectedOptions[0]?.dataset.regionName || '';
+    search.value = '';
+    search.disabled = true;
+    setOptions(zone,[],'正在加载可用区…');
+    setOptions(flavor,[],'请先选择可用区');
+    notice(0);
+    notice(1);
+    updateSelectedFlavor();
+    if (!regionId.value) {
+      setOptions(zone,[],'请先选择资源池');
+      setOptions(flavor,[],'请先选择资源池');
+      return;
+    }
+    try {
+      const {items} = await endpoint('zones',{regionId:regionId.value});
+      if (!current() || version !== phase) return;
+      if (items.length === 1 && items[0].id === 'default' && !keepOriginal) {
+        setOptions(zone,items,null,'default');
+      } else {
+        if (originalZone && !items.some(row=>row.id === originalZone)) items.unshift({id:originalZone,name:`${originalZone}（当前监控）`});
+        setOptions(zone,items,'全部可用区',originalZone);
+      }
+    } catch (error) {
+      if (!current() || version !== phase) return;
+      setOptions(zone,originalZone ? [{id:originalZone,name:`${originalZone}（当前监控）`}] : [],'全部可用区',originalZone);
+      notice(0,error.message,()=>loadZones(keepOriginal));
+    }
+    await loadFlavors(originalFlavor);
+  }
+  async function loadPools() {
+    const version = ++phase;
+    notice(0);
+    setOptions(regionId,[],'正在加载资源池…');
+    let options = [];
+    try {
+      const response = await endpoint('regions');
+      if (!current() || version !== phase) return;
+      options = response.items;
+    } catch (error) {
+      if (!current() || version !== phase) return;
+      notice(0,error.message,loadPools,pickerMode === 'live' && !data?.connected);
+    }
+    if (item.regionId && !options.some(row=>row.id === item.regionId)) {
+      options.unshift({id:item.regionId,name:item.region,parent:''});
+    }
+    setOptions(regionId,options.map(row=>({
+      id:row.id,name:row.parent && !row.name.includes(row.parent) ? `${row.name} · ${row.parent}` : row.name,
+    })),'选择资源池',item.regionId);
+    const names = new Map(options.map(row=>[row.id,row.name]));
+    for (const option of regionId.options) option.dataset.regionName = names.get(option.value) || '';
+    if (regionId.value) await loadZones(true);
+    else if (!options.length && notices[0].hidden) notice(0,'天翼云当前未返回可查询的资源池。',loadPools);
+  }
+  regionId.addEventListener('change',()=>loadZones(false));
+  zone.addEventListener('change',()=>{
+    search.value = '';
+    return loadFlavors();
+  });
+  search.addEventListener('input',()=>showFlavors());
+  flavor.addEventListener('change',updateSelectedFlavor);
+  loadPools();
 }
 function details(item) {
   const status = shownStatus(item);
@@ -361,6 +508,8 @@ document.addEventListener('click',async event=>{
     finally { button.disabled = false; }
     return;
   }
+  if (action === 'catalog-settings') { modal.close(); location.hash = 'settings'; return; }
+  if (action === 'catalog-retry') return;
   if (action === 'settings') { location.hash = 'settings'; return; }
   if (action === 'reload') { await load(); return; }
   if (action === 'close') { modal.close(); return; }

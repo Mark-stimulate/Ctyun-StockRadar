@@ -1,4 +1,4 @@
-import {lookup} from './ctyun.mjs';
+import {listFlavors,listRegions,listZones,lookup} from './ctyun.mjs';
 import {fail,json,readJson} from './http.mjs';
 
 export const teamScope = 'team';
@@ -73,6 +73,33 @@ const demoFlavors = [
   ['c7.4xlarge.2','西南1','西南1','可用区 1',16,32,'available'],
   ['s7.large.2','华东2','华东2','可用区 1',2,4,'unknown'],
 ];
+
+function demoCatalog(kind,regionId,zone) {
+  const selected = demoFlavors.filter(row=>row[2] === regionId);
+  const unique = items => [...new Map(items.map(item=>[item.id,item])).values()];
+  if (kind === 'regions') return unique(demoFlavors.map(([,name,id])=>({id,name,parent:''})));
+  if (kind === 'zones') return unique(selected.map(([, , , id])=>({id,name:id})));
+  return selected.filter(row=>!zone || row[3] === zone).map(([name,,,,cpu,ram,status])=>({
+    id:name,name,cpu,ram,available:status === 'available' ? true : status === 'soldout' ? false : null,
+  }));
+}
+
+async function catalog(env,scope,mode,kind,params) {
+  const regionId = params.get('regionId') || '';
+  const zone = params.get('zone') || '';
+  const idPattern = /^[a-zA-Z0-9_-]{1,100}$/;
+  if (mode === 'demo') return json({items:demoCatalog(kind,regionId,zone)});
+  if ((kind !== 'regions' && !idPattern.test(regionId)) || (zone && !idPattern.test(zone))) {
+    return fail(400,'请先选择资源池和可用区。');
+  }
+  const secrets = await credentials(env,scope);
+  if (!secrets) return fail(409,'请先在监控设置中连接天翼云 API，再加载可选项。');
+  try {
+    if (kind === 'regions') return json({items:await listRegions(secrets)});
+    if (kind === 'zones') return json({items:await listZones(regionId,secrets)});
+    return json({items:await listFlavors(regionId,zone,secrets)});
+  } catch (error) { return fail(502,error.message); }
+}
 
 function seedDemo(db,scope) {
   const now = Date.now();
@@ -214,6 +241,8 @@ export async function handleMonitorApi(request,env,actor) {
   const mode = actor.role === 'admin' && url.searchParams.get('mode') === 'demo' ? 'demo' : 'live';
   if (path === '/api/dashboard' && request.method === 'GET') return dashboard(env,scope,mode,actor.role);
   if (actor.role !== 'admin') return fail(403,'只有管理员可以修改监控配置。');
+  const directory = /^\/api\/catalog\/(regions|zones|flavors)$/.exec(path);
+  if (directory && request.method === 'GET') return catalog(env,scope,mode,directory[1],url.searchParams);
   if (path === '/api/settings' && request.method === 'PUT') return saveInterval(request,env);
   if (path === '/api/credentials' && ['PUT','DELETE'].includes(request.method)) return configureCredentials(request,env,scope);
   if (path === '/api/check' && request.method === 'POST') {

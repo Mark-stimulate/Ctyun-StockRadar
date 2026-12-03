@@ -1,19 +1,20 @@
 const encode = value => new TextEncoder().encode(value);
-const api = 'https://ctecs-global.ctapi.ctyun.cn/v4/ecs/flavor/list';
+const origin = 'https://ctecs-global.ctapi.ctyun.cn';
+const flavorsPath = '/v4/ecs/flavor/list';
 
 async function hmac(key, value) {
   const signingKey = await crypto.subtle.importKey('raw', key, {name:'HMAC', hash:'SHA-256'}, false, ['sign']);
   return crypto.subtle.sign('HMAC', signingKey, encode(value));
 }
 
-export async function signRequest(body, accessKey, secretKey, now = Date.now(), id = crypto.randomUUID()) {
+export async function signRequest(body, accessKey, secretKey, now = Date.now(), id = crypto.randomUUID(), query = '') {
   const date = new Date(now + 8 * 3600000).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
   const digest = await crypto.subtle.digest('SHA-256', encode(body));
   const hex = Array.from(new Uint8Array(digest), byte=>byte.toString(16).padStart(2,'0')).join('');
   const keyDate = await hmac(encode(secretKey), date);
   const keyAccess = await hmac(keyDate, accessKey);
   const keyDay = await hmac(keyAccess, date.slice(0,8));
-  const signature = await hmac(keyDay, `ctyun-eop-request-id:${id}\neop-date:${date}\n\n\n${hex}`);
+  const signature = await hmac(keyDay, `ctyun-eop-request-id:${id}\neop-date:${date}\n\n${query}\n${hex}`);
   return {
     'Content-Type':'application/json',
     'ctyun-eop-request-id':id,
@@ -25,7 +26,7 @@ export async function signRequest(body, accessKey, secretKey, now = Date.now(), 
 export function readAvailability(payload, monitor) {
   if (String(payload?.statusCode) !== '800') {
     const code = String(payload?.errorCode || payload?.statusCode || '');
-    return {status:'error',detail:/^[\w.-]{1,64}$/.test(code) ? `天翼云返回错误（${code}）。请检查凭据权限、资源池 ID 和可用区编码。` : '天翼云返回了无法识别的响应。'};
+    return {status:'error',detail:/^[\w.-]{1,64}$/.test(code) ? `天翼云返回错误（${code}）。请检查凭据权限和所选资源池。` : '天翼云返回了无法识别的响应。'};
   }
   const list = payload.returnObj?.flavorList;
   if (!Array.isArray(list)) return {status:'error',detail:'天翼云响应缺少规格列表。'};
@@ -36,16 +37,82 @@ export function readAvailability(payload, monitor) {
   return {status:'unknown',detail:'天翼云接口未明确返回该规格的可售状态。'};
 }
 
+async function requestCtyun(path, params, env, method = 'GET', fetcher = fetch) {
+  const url = new URL(path,origin);
+  const body = method === 'POST' ? JSON.stringify(params) : undefined;
+  if (method === 'GET') url.search = new URLSearchParams(params).toString();
+  const headers = await signRequest(body ?? '',env.CTYUN_AK,env.CTYUN_SK,Date.now(),crypto.randomUUID(),url.search.slice(1));
+  let response;
+  try {
+    response = await fetcher(url.href,{method,headers,body,redirect:'error',signal:AbortSignal.timeout(9000)});
+  } catch {
+    throw new Error('暂时无法连接天翼云，请稍后重试。');
+  }
+  if (!response.ok) throw new Error(`天翼云接口返回 HTTP ${response.status}。`);
+  try { return await response.json(); }
+  catch { throw new Error('天翼云返回了无法识别的响应。'); }
+}
+
+function catalogRows(payload,key) {
+  if (String(payload?.statusCode) !== '800') {
+    const code = String(payload?.errorCode || payload?.statusCode || '');
+    throw new Error(/^[\w.-]{1,64}$/.test(code) ? `天翼云查询失败（${code}）。请检查 API 密钥和查询权限。` : '天翼云目录查询失败，请重试。');
+  }
+  const rows = payload.returnObj?.[key];
+  if (!Array.isArray(rows)) throw new Error('天翼云返回的目录数据不完整。');
+  return rows;
+}
+
+const cloudId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(value);
+const flavorCode = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$/.test(value);
+const byName = (a,b) => a.name.localeCompare(b.name,'zh-CN',{numeric:true});
+const hardware = value => Number.isInteger(value) && value>0 && value<=16384 ? value : null;
+
+export async function listRegions(env) {
+  const payload = await requestCtyun('/v4/region/list-regions',{},env);
+  const regions = new Map();
+  for (const row of catalogRows(payload,'regionList')) {
+    if (!cloudId(row?.regionID) || typeof row.regionName !== 'string' || !row.regionName.trim() || row.openapiAvailable === false) continue;
+    regions.set(row.regionID,{id:row.regionID,name:row.regionName.trim(),parent:typeof row.regionParent === 'string' ? row.regionParent.trim() : ''});
+  }
+  return [...regions.values()].sort(byName);
+}
+
+export async function listZones(regionId,env) {
+  const payload = await requestCtyun('/v4/region/get-zones',{regionID:regionId},env);
+  const zones = catalogRows(payload,'zoneList');
+  if (!zones.length) return [{id:'default',name:'默认可用区'}];
+  return [...new Map(zones.filter(row=>cloudId(row?.name)).map(row=>[
+    row.name,{id:row.name,name:row.azDisplayName?.trim() || (row.name === 'default' ? '默认可用区' : row.name)},
+  ])).values()].sort(byName);
+}
+
+export async function listFlavors(regionId,zone,env) {
+  const params = {regionID:regionId};
+  if (zone) params.azName = zone;
+  const payload = await requestCtyun(flavorsPath,params,env,'POST');
+  const flavors = new Map();
+  for (const row of catalogRows(payload,'flavorList')) {
+    if (!flavorCode(row?.flavorName)) continue;
+    const id = row.flavorName.toLowerCase();
+    const previous = flavors.get(id);
+    const available = row.available === true || previous?.available === true ? true
+      : row.available === false && (!previous || previous.available === false) ? false : null;
+    flavors.set(id,{
+      id:row.flavorName,name:row.flavorName,cpu:hardware(row.flavorCPU) ?? previous?.cpu ?? null,
+      ram:hardware(row.flavorRAM) ?? previous?.ram ?? null,available,
+    });
+  }
+  return [...flavors.values()].sort(byName);
+}
+
 export async function lookup(monitor, env, fetcher = fetch) {
   const request = {regionID:monitor.regionId, flavorName:monitor.flavor};
   if (monitor.zone) request.azName = monitor.zone;
-  const body = JSON.stringify(request);
-  const headers = await signRequest(body,env.CTYUN_AK,env.CTYUN_SK);
   try {
-    const response = await fetcher(api,{method:'POST',headers,body,redirect:'error',signal:AbortSignal.timeout(9000)});
-    if (!response.ok) return {status:'error',detail:`天翼云接口返回 HTTP ${response.status}。`};
-    return readAvailability(await response.json(), monitor);
-  } catch {
-    return {status:'error',detail:'未能读取天翼云接口。请稍后重试。'};
+    const payload = await requestCtyun(flavorsPath,request,env,'POST',fetcher);
+    return readAvailability(payload,monitor);
+  } catch (error) {
+    return {status:'error',detail:error.message};
   }
 }

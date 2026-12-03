@@ -140,3 +140,70 @@ test('scheduled inventory checks respect the saved interval and record confirmed
     db.close();
   }
 });
+
+test('catalog lists authorized pools, named zones and sold-out flavors',async ()=>{
+  const {db,env,request,login} = await setup();
+  const nativeFetch = globalThis.fetch;
+  const admin = await login('admin',adminPassword);
+  const fetches = [];
+  try {
+    assert.equal((await request('/api/catalog/regions','GET',null,admin)).status,409);
+    assert.equal((await request('/api/catalog/zones?regionId=../../x','GET',null,admin)).status,400);
+    assert.equal((await request('/api/catalog/regions')).status,401);
+    const demo = await (await request('/api/catalog/regions?mode=demo','GET',null,admin)).json();
+    assert.ok(demo.items.some(row=>row.name==='华南2'));
+    env.CTYUN_AK = 'fixture-ak';
+    env.CTYUN_SK = 'fixture-sk';
+    globalThis.fetch = async (raw,options)=>{
+      const url = new URL(raw);
+      assert.equal(url.origin,'https://ctecs-global.ctapi.ctyun.cn');
+      assert.match(options.headers['Eop-Authorization'],/^fixture-ak Headers=/);
+      fetches.push(url.pathname);
+      if (url.pathname.endsWith('list-regions')) {
+        assert.equal(options.method,'GET');
+        assert.equal(options.body,undefined);
+        return Response.json({statusCode:800,returnObj:{regionList:[
+          {regionID:'east',regionName:'华东1',regionParent:'江苏',openapiAvailable:true},
+          {regionID:'south',regionName:'华南2',regionParent:'广东'},
+          {regionID:'disabled',regionName:'不支持 OpenAPI',openapiAvailable:false},
+        ]}});
+      }
+      if (url.pathname.endsWith('get-zones')) {
+        assert.equal(options.method,'GET');
+        assert.equal(options.body,undefined);
+        assert.ok(['regionID=east','regionID=south'].includes(url.search.slice(1)));
+        return Response.json({statusCode:'800',returnObj:{zoneList:url.searchParams.get('regionID')==='east'
+          ? [] : [{name:'cn-south2-az1',azDisplayName:'可用区 1'}],
+        }});
+      }
+      assert.equal(url.pathname,'/v4/ecs/flavor/list');
+      assert.equal(options.method,'POST');
+      assert.deepEqual(JSON.parse(options.body),{regionID:'south',azName:'cn-south2-az1'});
+      return Response.json({statusCode:800,returnObj:{flavorList:[
+        {flavorName:'p8a.6xlarge.4',flavorCPU:24,flavorRAM:96,available:false},
+        {flavorName:'c7.large.2',flavorCPU:2,flavorRAM:4,available:true},
+      ]}});
+    };
+    const get = async path=>{
+      const res = await request('/api/catalog/'+path,'GET',null,admin);
+      assert.equal(res.status,200);
+      return (await res.json()).items;
+    };
+    const pools = await get('regions');
+    assert.deepEqual(pools.map(row=>row.id).sort(),['east','south']);
+    assert.deepEqual(await get('zones?regionId=east'),[{id:'default',name:'默认可用区'}]);
+    assert.deepEqual(await get('zones?regionId=south'),[{id:'cn-south2-az1',name:'可用区 1'}]);
+    const items = await get('flavors?regionId=south&zone=cn-south2-az1');
+    const target = items.find(row=>row.name==='p8a.6xlarge.4');
+    assert.deepEqual(target,{id:'p8a.6xlarge.4',name:'p8a.6xlarge.4',cpu:24,ram:96,available:false});
+    const region = pools.find(row=>row.id==='south');
+    const saved = await request('/api/monitors','POST',{
+      flavor:target.id,region:region.name,regionId:region.id,zone:'cn-south2-az1',cpu:target.cpu,ram:target.ram,
+    },admin);
+    assert.equal(saved.status,201);
+    assert.equal(fetches.length,4);
+  } finally {
+    globalThis.fetch = nativeFetch;
+    db.close();
+  }
+});

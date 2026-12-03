@@ -168,3 +168,14 @@ dialog::backdrop{background:#18213b80}
   .inventory-table .row-actions .icon-button{width:34px;height:38px}
   .accounts-table .account-actions{flex-wrap:wrap}
 }
+.catalog-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.catalog-grid .catalog-select{max-width:none}
+.catalog-grid .catalog-select select{height:41px;font-size:14px}
+.catalog-grid [name=flavor] option{font-weight:400}
+.catalog-grid input[type=search]{height:41px;font-size:14px}
+.catalog-grid :is(input,select):disabled{background:#f6f7fb;color:var(--subtle);cursor:default;opacity:1}
+.catalog-grid .catalog-meta{margin:-6px 0 0;color:var(--muted);font-size:13px}
+.catalog-notice{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap}
+.catalog-notice .error-text{margin:0!important;flex-basis:100%}
+.catalog-notice .btn{min-height:30px;font-size:13px;padding:4px 9px}
+@media(max-width:440px){.catalog-grid{grid-template-columns:1fr}}
