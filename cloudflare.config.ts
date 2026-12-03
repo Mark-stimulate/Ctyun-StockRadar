@@ -1,0 +1,17 @@
+import {bindings,defineConfig,triggers} from 'cf/config';
+
+export default defineConfig({
+  worker:{
+    name:'ctyun-stockradar',
+    entrypoint:'./src/worker.mjs',
+    compatibilityDate:'2026-12-03',
+    workersDev:true,
+    previewUrls:false,
+    observability:{enabled:true,traces:{enabled:true,headSamplingRate:0.05}},
+    env:{
+      DB:bindings.d1({name:'ctyun-stockradar',id:process.env.STOCK_D1_ID}),
+      MONITOR_INTERVAL_MINUTES:bindings.text('5'),
+    },
+    triggers:[triggers.scheduled({schedule:'* * * * *'})],
+  },
+});

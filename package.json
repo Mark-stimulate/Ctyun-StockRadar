@@ -1,0 +1,22 @@
+{
+  "name": "ctyun-stockradar",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "assets": "node scripts/assets.mjs",
+    "build": "node scripts/build.mjs",
+    "dev": "npm run assets && cf dev",
+    "deploy": "npm run assets && cf deploy",
+    "test": "npm run build && node --test"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "2.0.0-rc.8",
+    "cf": "1.0.0-rc.7",
+    "esbuild": "0.28.2",
+    "vite": "8.4.1"
+  }
+}

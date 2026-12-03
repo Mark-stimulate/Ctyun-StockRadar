@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f7fb">
+  <title>云栈 · 天翼云库存监控</title>
+  <link rel="icon" href="/brand.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <section id="login-screen" class="login-screen" aria-labelledby="login-title" hidden>
+    <div class="login-card">
+      <img src="/brand.svg" alt="" width="48" height="48">
+      <h1 id="login-title">云栈</h1>
+      <p class="lead">登录团队账号，查看云主机库存。</p>
+      <form id="login-form" class="form-grid">
+        <label class="wide">账号<input name="username" autocomplete="username" spellcheck="false" maxlength="32" required></label>
+        <label class="wide">密码<input name="password" type="password" autocomplete="current-password" maxlength="128" required></label>
+        <p class="wide error-text" id="login-error" role="alert" hidden></p>
+        <button type="submit" class="btn primary wide">登录</button>
+      </form>
+    </div>
+  </section>
+  <aside class="sidebar" id="sidebar" hidden>
+    <a class="brand" href="#overview"><img src="/brand.svg" alt=""><span><strong>云栈</strong><small>CLOUD STOCK</small></span></a>
+    <div class="workspace"><span class="workspace-icon" data-icon="cloud"></span><span><strong>天翼云</strong><small>弹性云主机 ECS</small></span></div>
+    <p class="nav-label">工作台</p>
+    <nav aria-label="主导航">
+      <a href="#overview" data-page="overview"><span data-icon="layout"></span>库存概览</a>
+      <a href="#monitors" data-page="monitors"><span data-icon="server"></span>监控列表</a>
+      <a href="#activity" data-page="activity"><span data-icon="history"></span>变动记录</a>
+    </nav>
+    <p class="nav-label secondary-label">系统</p>
+    <nav aria-label="系统导航"><a href="#settings" data-page="settings"><span data-icon="settings"></span>监控设置</a><a href="#accounts" data-page="accounts"><span data-icon="users"></span>团队账号</a></nav>
+    <div class="sidebar-bottom">
+      <button id="profile" class="profile" type="button" data-act="profile"><span data-icon="user"></span><span id="profile-name"></span></button>
+      <button class="logout" type="button" data-act="logout"><span data-icon="logout"></span>退出登录</button>
+    </div>
+  </aside>
+  <div class="shell" id="shell" hidden>
+    <header class="topbar">
+      <div class="breadcrumbs"><button type="button" id="menu" class="icon-button" title="打开菜单" aria-label="打开菜单"><span data-icon="menu"></span></button><span class="crumb-root">工作台</span><span class="crumb-slash">/</span><strong id="breadcrumb">库存概览</strong></div>
+      <div class="top-actions"><button class="source" id="source" title="数据源设置"><i></i><span id="source-label">实时模式</span></button><span class="top-divider"></span><button class="icon-button bell" id="bell" title="查看变动记录" aria-label="查看变动记录"><span data-icon="bell"></span></button></div>
+    </header>
+    <main id="main"></main>
+  </div>
+  <dialog id="modal" aria-labelledby="dialog-title"><div id="modal-content"></div></dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

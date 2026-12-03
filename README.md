@@ -1,0 +1,46 @@
+# 云栈 · 天翼云库存监控
+
+云栈按地域、可用区和实例规格跟踪天翼云 ECS 可售状态。管理员维护监控和天翼云凭据。同事各用自己的账号密码登录，查看同一份库存和变动记录。Cloudflare Cron 在浏览器关闭后继续检查。
+
+## 部署到 Cloudflare
+
+安装 Node.js 24 LTS，在仓库目录运行 `npm ci`。下列命令针对新部署。已有 D1 数据库时，使用原数据库 ID 并从迁移步骤继续。
+
+```sh
+npx cf auth login
+npx cf d1 create --name ctyun-stockradar --primary-location-hint apac
+export STOCK_D1_ID='<D1 数据库 UUID>'
+npx cf d1 migrations apply "$STOCK_D1_ID" --dir migrations
+npm run deploy
+```
+
+在 Cloudflare 控制台打开 **Workers & Pages → ctyun-stockradar → Settings → Variables and Secrets**，添加 Secret。
+
+| 名称 | 用途 |
+| --- | --- |
+| `ADMIN_PASSWORD` | 管理员登录密码。默认账号为 `admin`，密码长度需为 12–128 个字符。 |
+| `MONITOR_SECRET_KEY` | 用于加密界面录入的天翼云 AK/SK。首次部署时生成 32 字节随机值并使用 Base64 编码，例如运行 `openssl rand -base64 32`。保留此值，以便继续读取已保存的密钥。 |
+
+也可以直接设置 `CTYUN_AK` 和 `CTYUN_SK` 两个 Secret 作为服务端数据源。监控间隔可在 `cloudflare.config.ts` 中调整。默认每个监控项间隔约 5 分钟，每次后台调度处理最多 10 个到期项。
+
+## 使用
+
+1. 用管理员账号打开 Worker 的 `workers.dev` 地址。
+2. 在「监控设置」连接具有 ECS 查询权限的天翼云 API 密钥，再添加需要跟踪的规格和资源池。需要限定可用区时，填写可用区编码。单可用区资源池可使用 `default`。
+3. 在「团队账号」为同事创建独立账号和初始密码，再把访问地址和各自的登录信息发给他们。同事可以修改自己的密码，管理员可以停用账号或重置密码。
+
+「待确认」表示没有收到该规格的明确可售状态。「查询失败」表示接口调用发生错误。实际下单还取决于账号资格、配额和结算条件。
+
+## 验证
+
+```sh
+npm ci
+npm test
+```
+
+集成测试覆盖管理员和同事的权限隔离、共享监控数据、凭据加密、会话失效与密码变更。生产 Worker 使用 D1 持久化。
+
+## 数据来源
+
+- [天翼云地域和可用区](https://www.ctyun.cn/document/10026730/10028695)
+- [天翼云维护的 ECS 规格接口定义](https://github.com/ctyun-it/terraform-provider-ctyun/blob/16835f5c358a87cb6dcd35d8ccfb6ca330899bc5/internal/core/ctecs/ctecs_list_flavor_v41_api.go)

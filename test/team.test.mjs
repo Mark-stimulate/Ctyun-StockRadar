@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFile} from 'node:fs/promises';
+import test from 'node:test';
+import worker from '../dist/worker.mjs';
+
+const adminPassword = 'fixture-admin-secret';
+const viewerPassword = 'fixture-viewer-secret';
+const freshPassword = 'fixture-updated-secret';
+
+async function setup() {
+  const db = new DatabaseSync(':memory:');
+  for (const file of ['0000_monitor.sql','0001_team_accounts.sql']) {
+    db.exec(await readFile(new URL('../migrations/'+file,import.meta.url),'utf8'));
+  }
+  const DB = {
+    prepare(query) {
+      const sql = db.prepare(query);
+      const statement = params => ({
+        first:()=>sql.get(...params) ?? null,
+        all:()=>({results:sql.all(...params)}),
+        run:()=>({meta:sql.run(...params)}),
+      });
+      return {...statement([]),bind:(...params)=>statement(params)};
+    },
+    batch(statements) {
+      db.exec('BEGIN');
+      try {
+        const result = statements.map(statement=>statement.run());
+        db.exec('COMMIT');
+        return result;
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    },
+  };
+  const env = {DB,ADMIN_PASSWORD:adminPassword,MONITOR_SECRET_KEY:btoa('0123456789abcdef0123456789abcdef')};
+  function request(path,method='GET',body,cookie,headers={}) {
+    return worker.fetch(new Request('https://test.example'+path,{
+      method,body:method === 'GET' ? undefined : JSON.stringify(body),headers:{'Content-Type':'application/json',...(cookie ? {Cookie:cookie} : {}),...headers},
+    }),env);
+  }
+  async function login(username,password) {
+    const res = await request('/api/session','POST',{username,password});
+    assert.equal(res.status,200);
+    const raw = res.headers.get('Set-Cookie');
+    assert.match(raw,/Secure; HttpOnly; SameSite=Strict/);
+    return raw.split(';',1)[0];
+  }
+  return {db,env,request,login};
+}
+
+test('team accounts share live inventory with enforced read-only access',async ()=>{
+  const {db,env,request,login} = await setup();
+  try {
+    assert.match(await (await request('/')).text(),/云栈/);
+    assert.equal((await request('/api/dashboard')).status,401);
+    assert.equal((await request('/api/session','POST',{username:'admin',password:adminPassword},null,{Origin:'https://other.example'})).status,403);
+    const admin = await login('admin',adminPassword);
+    assert.equal((await request('/api/accounts','POST',{username:'colleague',password:viewerPassword},admin)).status,201);
+    const viewer = await login('colleague',viewerPassword);
+    const monitor = {region:'华东1',flavor:'c7.large.2',regionId:'testpool',zone:'testzone'};
+    assert.equal((await request('/api/monitors','POST',monitor,admin)).status,201);
+    const shared = await (await request('/api/dashboard?mode=demo','GET',null,viewer)).json();
+    assert.equal(shared.monitors.length,1);
+    assert.equal(shared.monitors[0].flavor,monitor.flavor);
+    assert.equal((await request('/api/accounts','GET',null,viewer)).status,403);
+    assert.equal((await request('/api/monitors','POST',monitor,viewer)).status,403);
+    assert.equal((await request('/api/credentials','PUT',{accessKey:'fake-key',secretKey:'fixture-secret-key'},viewer)).status,403);
+    assert.equal((await request('/api/credentials','PUT',{accessKey:'fake-key',secretKey:'fixture-secret-key'},admin)).status,200);
+    const stored = db.prepare("SELECT value FROM metadata WHERE key='ctyun-credentials:team'").get().value;
+    assert.doesNotMatch(stored,/fixture-secret-key/);
+    assert.equal((await request('/api/accounts','PATCH',{username:'colleague',enabled:false},admin)).status,200);
+    assert.equal((await request('/api/dashboard','GET',null,viewer)).status,401);
+    assert.equal((await request('/api/session','POST',{username:'colleague',password:viewerPassword})).status,401);
+    env.ADMIN_PASSWORD = 'new-fixture-admin-secret';
+    assert.equal((await request('/api/dashboard','GET',null,admin)).status,401);
+  } finally { db.close(); }
+});
+
+test('changing and resetting a password invalidates stale team sessions',async ()=>{
+  const {db,request,login} = await setup();
+  try {
+    const admin = await login('admin',adminPassword);
+    await request('/api/accounts','POST',{username:'colleague',password:viewerPassword},admin);
+    const first = await login('colleague',viewerPassword);
+    const second = await login('colleague',viewerPassword);
+    assert.equal((await request('/api/me/password','PUT',{currentPassword:viewerPassword,password:freshPassword},first)).status,200);
+    assert.equal((await request('/api/dashboard','GET',null,second)).status,401);
+    assert.equal((await request('/api/dashboard','GET',null,first)).status,200);
+    assert.equal((await request('/api/session','POST',{username:'colleague',password:viewerPassword})).status,401);
+    const next = await login('colleague',freshPassword);
+    await request('/api/accounts','PATCH',{username:'colleague',password:viewerPassword},admin);
+    assert.equal((await request('/api/dashboard','GET',null,next)).status,401);
+    const loggedIn = await login('colleague',viewerPassword);
+    assert.equal((await request('/api/session','DELETE',null,loggedIn)).status,200);
+    assert.equal((await request('/api/dashboard','GET',null,loggedIn)).status,401);
+  } finally { db.close(); }
+});
