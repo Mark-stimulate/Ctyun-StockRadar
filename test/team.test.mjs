@@ -219,8 +219,6 @@ test('an eleven-character Cloudflare administrator password works after rotation
     assert.equal((await request('/api/session','POST',{username:'admin',password:adminPassword})).status,401);
     const rotated = await login('admin',env.ADMIN_PASSWORD);
     assert.equal((await request('/api/dashboard','GET',null,rotated)).status,200);
-    const shortPassword = 'fixture10!';
-    assert.equal((await request('/api/accounts','POST',{username:'colleague',password:shortPassword},rotated)).status,400);
   } finally { db.close(); }
 });
 
@@ -246,4 +244,21 @@ test('catalog requests reject redirects without replaying the signed request',as
     globalThis.fetch = nativeFetch;
     db.close();
   }
+});
+
+test('team accounts accept ten-character passwords and enforce an eight-character minimum',async ()=>{
+  const {db,request,login} = await setup();
+  try {
+    const admin = await login('admin',adminPassword);
+    const username = 'colleague';
+    assert.equal((await request('/api/accounts','POST',{username,password:'test123'},admin)).status,400);
+    const initialPassword = 'fixture10!';
+    assert.equal((await request('/api/accounts','POST',{username,password:initialPassword},admin)).status,201);
+    const viewer = await login(username,initialPassword);
+    assert.equal((await request('/api/dashboard','GET',null,viewer)).status,200);
+    const resetPassword = 'test123!';
+    assert.equal((await request('/api/accounts','PATCH',{username,password:resetPassword},admin)).status,200);
+    assert.equal((await request('/api/dashboard','GET',null,viewer)).status,401);
+    await login(username,resetPassword);
+  } finally { db.close(); }
 });

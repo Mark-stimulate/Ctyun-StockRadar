@@ -154,13 +154,13 @@ function accountForm(username = '') {
   const title = username ? '重置同事密码' : '添加同事账号';
   dialog(title,`<form id="account-form" data-account="${e(username)}"><div class="dialog-body"><div class="form-grid">
     <label class="wide">账号<input name="username" autocomplete="off" minlength="3" maxlength="32" value="${e(username)}" spellcheck="false" ${username?'readonly':''} required></label>
-    <label class="wide">密码<input type="password" name="password" autocomplete="new-password" minlength="11" maxlength="128" required></label>
+    <div class="wide"><label>密码<input type="password" name="password" autocomplete="new-password" aria-describedby="account-password-hint" minlength="8" maxlength="128" required></label><small id="account-password-hint" class="field-hint">密码须为 8–128 个字符。</small></div>
     </div><p id="account-error" class="error-text" role="alert" hidden></p></div><div class="dialog-footer">${btn('取消','','close')}<button class="btn primary" type="submit">保存账号</button></div></form>`,'');
 }
 function passwordForm() {
   dialog('修改密码',`<form id="password-form"><div class="dialog-body"><div class="form-grid">
-    <label class="wide">当前密码<input name="currentPassword" type="password" autocomplete="current-password" minlength="11" maxlength="128" required></label>
-    <label class="wide">新密码<input name="password" type="password" autocomplete="new-password" minlength="11" maxlength="128" required></label>
+    <label class="wide">当前密码<input name="currentPassword" type="password" autocomplete="current-password" minlength="8" maxlength="128" required></label>
+    <label class="wide">新密码<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
     </div><p id="password-error" class="error-text" role="alert" hidden></p></div><div class="dialog-footer">${btn('取消','','close')}<button class="btn primary" type="submit">修改密码</button></div></form>`,'');
 }
 function showLogin(message = '') {
