@@ -69,7 +69,7 @@ h1{font-size:30px;line-height:1.25;font-weight:760;letter-spacing:.01em}
 .stat,.panel{background:white;border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow)}
 .stat{padding:16px 17px 14px;min-height:109px}
 .stat-head{display:flex;align-items:center;justify-content:space-between;gap:6px;color:#53617b;font-size:14px;font-weight:600}
-.stat-icon,.resource-icon,.timeline-icon{width:33px;height:33px;border-radius:8px}
+.stat-icon,.resource-icon,.timeline-icon{display:grid;place-items:center;flex:none;width:33px;height:33px;border-radius:8px}
 .purple{background:#efebff;color:#634ce7}.green{background:#e7f8f0;color:#16835e}.amber{background:#fff4e4;color:#ad6425}.blue{background:#eaf1ff;color:#4369ca}
 .stat-icon svg,.resource-icon svg,.timeline-icon svg{width:17px;height:17px}
 .stat strong{display:block;font-size:29px;line-height:1.05;letter-spacing:-.04em;font-weight:760;margin-top:1px;font-variant-numeric:tabular-nums}
@@ -84,14 +84,14 @@ h2{font-size:17px;line-height:1.4;font-weight:730}
 .filters{display:flex;gap:8px;padding:0 17px 14px}
 .field,input,select{min-width:0}
 .search{position:relative;flex:1;min-width:100px}
-.search>span{position:absolute;left:10px;top:9px;color:var(--subtle);pointer-events:none}
+.search>span{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--subtle);pointer-events:none}
 .search svg,.select-wrap svg{width:16px;height:16px}
 .search input,.select-wrap select,.form-grid input,.form-grid select{border:1px solid #dfe4ef;color:#303b55;background:#fff;border-radius:7px;height:36px;padding:0 10px;width:100%;font-size:13px}
 .search input{padding-left:33px}
 .search input::placeholder{color:#737f95}
 .select-wrap{position:relative;max-width:156px}
 .select-wrap select{appearance:none;padding-right:28px;cursor:pointer}
-.select-wrap>span{position:absolute;right:8px;top:10px;pointer-events:none;color:#646e87}
+.select-wrap>span{position:absolute;right:8px;top:50%;transform:translateY(-50%);pointer-events:none;color:#646e87}
 .table-scroll{overflow:auto}
 table{border-collapse:collapse;width:100%;text-align:left;white-space:nowrap;font-size:13px}
 thead{background:#f7f8fc;color:#596680;border-block:1px solid #edf0f6}
