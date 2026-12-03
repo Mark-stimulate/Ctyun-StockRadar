@@ -44,7 +44,8 @@ async function requestCtyun(path, params, env, method = 'GET', fetcher = fetch) 
   const headers = await signRequest(body ?? '',env.CTYUN_AK,env.CTYUN_SK,Date.now(),crypto.randomUUID(),url.search.slice(1));
   let response;
   try {
-    response = await fetcher(url.href,{method,headers,body,redirect:'error',signal:AbortSignal.timeout(9000)});
+    // Workers support manual redirects. Keep signed headers on the configured origin.
+    response = await fetcher(url.href,{method,headers,body,redirect:'manual',signal:AbortSignal.timeout(9000)});
   } catch {
     throw new Error('暂时无法连接天翼云，请稍后重试。');
   }

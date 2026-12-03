@@ -157,6 +157,7 @@ test('catalog lists authorized pools, named zones and sold-out flavors',async ()
     globalThis.fetch = async (raw,options)=>{
       const url = new URL(raw);
       assert.equal(url.origin,'https://ctecs-global.ctapi.ctyun.cn');
+      assert.equal(options.redirect,'manual');
       assert.match(options.headers['Eop-Authorization'],/^fixture-ak Headers=/);
       fetches.push(url.pathname);
       if (url.pathname.endsWith('list-regions')) {
@@ -221,4 +222,28 @@ test('an eleven-character Cloudflare administrator password works after rotation
     const shortPassword = 'fixture10!';
     assert.equal((await request('/api/accounts','POST',{username:'colleague',password:shortPassword},rotated)).status,400);
   } finally { db.close(); }
+});
+
+test('catalog requests reject redirects without replaying the signed request',async ()=>{
+  const {db,env,request,login} = await setup();
+  const nativeFetch = globalThis.fetch;
+  let requests = 0;
+  try {
+    const admin = await login('admin',adminPassword);
+    env.CTYUN_AK = 'fixture-ak';
+    env.CTYUN_SK = 'fixture-sk';
+    globalThis.fetch = async (url,options)=>{
+      requests++;
+      assert.equal(new URL(url).hostname,'ctecs-global.ctapi.ctyun.cn');
+      assert.equal(options.redirect,'manual');
+      return new Response(null,{status:302,headers:{Location:'https://redirect.example/'}});
+    };
+    const response = await request('/api/catalog/regions','GET',null,admin);
+    assert.equal(response.status,502);
+    assert.match((await response.json()).error,/HTTP 302/);
+    assert.equal(requests,1);
+  } finally {
+    globalThis.fetch = nativeFetch;
+    db.close();
+  }
 });
