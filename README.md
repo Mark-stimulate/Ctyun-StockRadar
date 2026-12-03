@@ -45,4 +45,5 @@ npm test
 ## 数据来源
 
 - [天翼云地域和可用区](https://www.ctyun.cn/document/10026730/10028695)
+- [天翼云 ECS GPU 规格与卡数](https://www.ctyun.cn/document/10026730/10231220)
 - [天翼云维护的 ECS 规格接口定义](https://github.com/ctyun-it/terraform-provider-ctyun/blob/16835f5c358a87cb6dcd35d8ccfb6ca330899bc5/internal/core/ctecs/ctecs_list_flavor_v41_api.go)

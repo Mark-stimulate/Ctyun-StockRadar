@@ -1,3 +1,5 @@
+import {apiGpuLabel,documentedGpuLabel} from './flavor.mjs';
+
 const encode = value => new TextEncoder().encode(value);
 const origin = 'https://ctecs-global.ctapi.ctyun.cn';
 const flavorsPath = '/v4/ecs/flavor/list';
@@ -6,7 +8,6 @@ async function hmac(key, value) {
   const signingKey = await crypto.subtle.importKey('raw', key, {name:'HMAC', hash:'SHA-256'}, false, ['sign']);
   return crypto.subtle.sign('HMAC', signingKey, encode(value));
 }
-
 export async function signRequest(body, accessKey, secretKey, now = Date.now(), id = crypto.randomUUID(), query = '') {
   const date = new Date(now + 8 * 3600000).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
   const digest = await crypto.subtle.digest('SHA-256', encode(body));
@@ -32,9 +33,11 @@ export function readAvailability(payload, monitor) {
   if (!Array.isArray(list)) return {status:'error',detail:'天翼云响应缺少规格列表。'};
   const matches = list.filter(row=>String(row?.flavorName ?? '').toLowerCase() === monitor.flavor.toLowerCase());
   if (!matches.length) return {status:'unknown',detail:'指定范围未返回该规格。请核对规格编码和可用区。'};
-  if (matches.some(row=>row.available === true)) return {status:'available',detail:'天翼云接口确认该规格可售。'};
-  if (matches.every(row=>row.available === false)) return {status:'soldout',detail:'天翼云接口确认该规格已售罄。'};
-  return {status:'unknown',detail:'天翼云接口未明确返回该规格的可售状态。'};
+  const labels = new Set(matches.map(apiGpuLabel).filter(Boolean));
+  const gpuLabel = documentedGpuLabel(monitor.flavor) ?? (labels.size === 1 ? [...labels][0] : null);
+  if (matches.some(row=>row.available === true)) return {status:'available',detail:'天翼云接口确认该规格可售。',gpuLabel};
+  if (matches.every(row=>row.available === false)) return {status:'soldout',detail:'天翼云接口确认该规格已售罄。',gpuLabel};
+  return {status:'unknown',detail:'天翼云接口未明确返回该规格的可售状态。',gpuLabel};
 }
 
 async function requestCtyun(path, params, env, method = 'GET', fetcher = fetch) {
@@ -99,12 +102,17 @@ export async function listFlavors(regionId,zone,env) {
     const previous = flavors.get(id);
     const available = row.available === true || previous?.available === true ? true
       : row.available === false && (!previous || previous.available === false) ? false : null;
+    const labels = previous?.labels ?? new Set();
+    const label = apiGpuLabel(row);
+    if (label) labels.add(label);
     flavors.set(id,{
       id:row.flavorName,name:row.flavorName,cpu:hardware(row.flavorCPU) ?? previous?.cpu ?? null,
-      ram:hardware(row.flavorRAM) ?? previous?.ram ?? null,available,
+      ram:hardware(row.flavorRAM) ?? previous?.ram ?? null,available,labels,
     });
   }
-  return [...flavors.values()].sort(byName);
+  return [...flavors.values()].map(({labels,...row})=>({
+    ...row,gpuLabel:documentedGpuLabel(row.id) ?? (labels.size === 1 ? [...labels][0] : null),
+  })).sort(byName);
 }
 
 export async function lookup(monitor, env, fetcher = fetch) {

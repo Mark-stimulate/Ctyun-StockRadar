@@ -26,6 +26,7 @@ const shapes = {
 };
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shapes[name]}</svg>`;
 const e = value => String(value ?? '').replace(/[&<>"']/g, character => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]));
+const flavorTitle = (code,gpuLabel) => gpuLabel ? `${gpuLabel}（${code}）` : code;
 const statuses = {available:'有货', soldout:'售罄', unknown:'待确认', paused:'已暂停', error:'查询失败'};
 const titles = {overview:'库存概览', monitors:'监控列表', activity:'变动记录', settings:'监控设置', accounts:'团队账号'};
 const main = document.querySelector('#main');
@@ -118,21 +119,22 @@ function tablePanel() {
 function tableContent() {
   const search = filters.text.trim().toLowerCase();
   const items = data.monitors.filter(i => (!filters.status || filters.status === shownStatus(i))
-    && (!filters.region || filters.region === i.region) && [i.flavor,i.region,i.regionId,i.zone].some(value=>value.toLowerCase().includes(search)));
+    && (!filters.region || filters.region === i.region) && [i.gpuLabel,i.flavor,i.region,i.regionId,i.zone].some(value=>value?.toLowerCase().includes(search)));
   const displayed = page === 'overview' ? items.slice(0,6) : items;
   if (!items.length) {
     return `<div class="empty">${data.monitors.length ? '没有符合筛选条件的规格。' : `还没有监控规格。${canEdit() ? `<br>${btn('添加第一个监控','plus','add','primary')}` : ''}`}</div>`;
   }
   return `<div class="table-scroll"><table class="inventory-table"><thead><tr><th>实例规格</th><th>地域 / 可用区</th><th>库存状态</th><th class="checked-col">最近检查</th><th>操作</th></tr></thead><tbody>${displayed.map(item=>{
     const status = shownStatus(item);
-    const spec = item.cpu && item.ram ? `${e(item.cpu)} vCPU · ${e(item.ram)} GiB` : '';
-    return `<tr><td><div class="resource"><span class="resource-icon purple">${icon('server')}</span><div><strong>${e(item.flavor)}</strong>${spec ? `<small>${spec}</small>` : ''}</div></div></td><td><div class="location"><strong>${e(item.region)}</strong><small>${e(item.zone || '全部可用区')}</small></div></td><td><span class="pill ${status}" title="${e(item.detail)}">${statuses[status]}</span></td><td class="time checked-col" title="${e(date(item.checkedAt))}">${time(item.checkedAt)}</td><td class="row-actions"><button type="button" class="icon-button" data-act="details" data-id="${item.id}" title="查看监控" aria-label="查看 ${e(item.flavor)} 监控">${icon('dots')}</button></td></tr>`;
+    const hardware = item.cpu && item.ram ? `${item.cpu} vCPU · ${item.ram} GiB` : '';
+    const detail = [item.gpuLabel && item.flavor,hardware].filter(Boolean).join(' · ');
+    return `<tr><td><div class="resource"><span class="resource-icon purple">${icon('server')}</span><div><strong>${e(item.gpuLabel || item.flavor)}</strong>${detail ? `<small>${e(detail)}</small>` : ''}</div></div></td><td><div class="location"><strong>${e(item.region)}</strong><small>${e(item.zone || '全部可用区')}</small></div></td><td><span class="pill ${status}" title="${e(item.detail)}">${statuses[status]}</span></td><td class="time checked-col" title="${e(date(item.checkedAt))}">${time(item.checkedAt)}</td><td class="row-actions"><button type="button" class="icon-button" data-act="details" data-id="${item.id}" title="查看监控" aria-label="查看 ${e(flavorTitle(item.flavor,item.gpuLabel))} 监控">${icon('dots')}</button></td></tr>`;
   }).join('')}</tbody></table></div><div class="table-footer"><span>显示 ${displayed.length} / ${items.length} 个监控项</span><span>北京时间</span></div>`;
 }
 function timeline(full) {
   const items = full ? data.events : data.events.slice(0,5);
   return `<section class="panel"><div class="panel-head"><div><h2>${full?'库存变动':'最近变动'}</h2><p>${full?'查看已确认的库存状态变化':'跟踪规格上架与售罄'}</p></div>${full?'':link('全部记录','#activity')}</div>
-  ${items.length ? `<ol class="timeline">${items.map(item=>`<li><span class="timeline-icon ${item.status === 'available'?'green':'amber'}">${icon(item.status === 'available'?'up':'down')}</span><div class="timeline-body"><strong>${e(item.flavor)} <span class="event-${item.status}">${item.status === 'available' ? '有货' : '售罄'}</span></strong><p>${e(item.region)}${item.zone ? ` · ${e(item.zone)}` : ''}</p></div><time datetime="${new Date(item.at).toISOString()}">${date(item.at)}</time></li>`).join('')}</ol>` : '<div class="empty">暂时没有库存变动记录。</div>'}</section>`;
+  ${items.length ? `<ol class="timeline">${items.map(item=>`<li><span class="timeline-icon ${item.status === 'available'?'green':'amber'}">${icon(item.status === 'available'?'up':'down')}</span><div class="timeline-body"><strong>${e(item.gpuLabel || item.flavor)} <span class="event-${item.status}">${item.status === 'available' ? '有货' : '售罄'}</span></strong><p>${e([item.gpuLabel && item.flavor,item.region,item.zone].filter(Boolean).join(' · '))}</p></div><time datetime="${new Date(item.at).toISOString()}">${date(item.at)}</time></li>`).join('')}</ol>` : '<div class="empty">暂时没有库存变动记录。</div>'}</section>`;
 }
 function settings() {
   const enabled = data.connected;
@@ -243,7 +245,7 @@ function form(item = {}) {
       ${catalogSelect('可用区','zone','请先选择资源池')}
       <div class="catalog-notice wide" id="pool-notice" hidden><p class="error-text" role="status"></p>
         ${btn('重试','','catalog-retry')}${btn('连接天翼云','','catalog-settings')}</div>
-      <label class="wide">搜索实例规格<input type="search" id="flavor-search" placeholder="例如 p8a.6xlarge.4" autocomplete="off" maxlength="100" disabled></label>
+      <label class="wide">搜索实例规格<input type="search" id="flavor-search" placeholder="例如 A100 或 p8a.6xlarge.4" autocomplete="off" maxlength="100" disabled></label>
       <div class="wide">${catalogSelect('实例规格','flavor','请先选择资源池',true)}</div>
       <p class="catalog-meta wide" id="flavor-meta" aria-live="polite" hidden></p>
       <div class="catalog-notice wide" id="flavor-notice" hidden><p class="error-text" role="status"></p>${btn('重试','','catalog-retry')}</div>
@@ -295,14 +297,16 @@ function setupCatalogPicker(formElement,item,pickerMode) {
   function showFlavors(selected = flavor.value) {
     const term = search.value.trim();
     const lower = term.toLowerCase();
-    const items = flavors.filter(row=>row.name.toLowerCase().includes(lower)).map(row=>({
-      id:row.id,name:status(row.available) ? `${row.name} · ${status(row.available)}` : row.name,
+    const items = flavors.filter(row=>[row.name,row.gpuLabel].some(value=>value?.toLowerCase().includes(lower))).map(row=>({
+      id:row.id,name:[flavorTitle(row.name,row.gpuLabel),status(row.available)].filter(Boolean).join(' · '),
     }));
     const code = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$/;
-    if (code.test(term) && !items.some(row=>row.id.toLowerCase() === lower) && (!items.length || term.includes('.'))) {
+    if (term.includes('.') && code.test(term) && !items.some(row=>row.id.toLowerCase() === lower)) {
       items.push({id:term,name:`使用规格编码 ${term}`});
     }
-    if (selected && !term && !items.some(row=>row.id === selected)) items.unshift({id:selected,name:`${selected}（当前监控）`});
+    if (selected && !term && !items.some(row=>row.id === selected)) {
+      items.unshift({id:selected,name:`${flavorTitle(selected,item.gpuLabel)} · 当前监控`});
+    }
     setOptions(flavor,items,items.length ? '选择实例规格' : '没有匹配项，可输入完整规格编码',selected);
     if (items.length) flavor.disabled = false;
     updateSelectedFlavor();
@@ -395,7 +399,7 @@ function setupCatalogPicker(formElement,item,pickerMode) {
 function details(item) {
   const status = shownStatus(item);
   const notice = mode === 'live' && canEdit() && data.wecomConfigured ? `<p>企微补货通知${item.notifyRestock?'已开启':'已关闭'}</p>` : '';
-  dialog('监控详情',`<div class="dialog-body"><p><strong>${e(item.flavor)}</strong> · ${e(item.region)}${item.zone?` · ${e(item.zone)}`:''}</p><p><span class="pill ${status}">${statuses[status]}</span> · 最近检查 ${date(item.checkedAt)}</p>${item.detail? `<p>${e(item.detail)}</p>`:''}${notice}</div>`,`<div class="dialog-footer" data-id="${item.id}">${canEdit() ? btn('删除','','delete','danger') + btn(item.enabled?'暂停':'恢复','','toggle') + btn('编辑','','edit','primary') : btn('关闭','','close')}</div>`);
+  dialog('监控详情',`<div class="dialog-body"><p><strong>${e(flavorTitle(item.flavor,item.gpuLabel))}</strong> · ${e(item.region)}${item.zone?` · ${e(item.zone)}`:''}</p><p><span class="pill ${status}">${statuses[status]}</span> · 最近检查 ${date(item.checkedAt)}</p>${item.detail? `<p>${e(item.detail)}</p>`:''}${notice}</div>`,`<div class="dialog-footer" data-id="${item.id}">${canEdit() ? btn('删除','','delete','danger') + btn(item.enabled?'暂停':'恢复','','toggle') + btn('编辑','','edit','primary') : btn('关闭','','close')}</div>`);
 }
 
 function credentialsForm() {

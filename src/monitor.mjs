@@ -1,4 +1,5 @@
 import {listFlavors,listRegions,listZones,lookup} from './ctyun.mjs';
+import {documentedGpuLabel} from './flavor.mjs';
 import {fail,json,readJson} from './http.mjs';
 import {wecomWebhook} from './wecom.mjs';
 
@@ -64,6 +65,7 @@ const present = row => ({
   id:row.id, flavor:row.flavor, region:row.region, regionId:row.regionId, zone:row.zone,
   cpu:row.cpu, ram:row.ram, enabled:Boolean(row.enabled), status:row.status,
   checkedAt:row.checkedAt, detail:row.detail, notifyRestock:Boolean(row.notifyRestock),
+  gpuLabel:row.gpuLabel ?? documentedGpuLabel(row.flavor),
 });
 
 const demoFlavors = [
@@ -81,7 +83,7 @@ function demoCatalog(kind,regionId,zone) {
   if (kind === 'regions') return unique(demoFlavors.map(([,name,id])=>({id,name,parent:''})));
   if (kind === 'zones') return unique(selected.map(([, , , id])=>({id,name:id})));
   return selected.filter(row=>!zone || row[3] === zone).map(([name,,,,cpu,ram,status])=>({
-    id:name,name,cpu,ram,available:status === 'available' ? true : status === 'soldout' ? false : null,
+    id:name,name,cpu,ram,gpuLabel:documentedGpuLabel(name),available:status === 'available' ? true : status === 'soldout' ? false : null,
   }));
 }
 
@@ -131,12 +133,13 @@ async function dashboard(env,scope,mode,role) {
   }
   const [monitors,events,last,saved,minutes] = await Promise.all([
     rows(db.prepare('SELECT * FROM monitors WHERE scope=? AND mode=? ORDER BY createdAt DESC, id').bind(scope,mode)),
-    rows(db.prepare('SELECT flavor,region,zone,status,at FROM events WHERE scope=? AND mode=? ORDER BY at DESC LIMIT 100').bind(scope,mode)),
+    rows(db.prepare('SELECT flavor,region,zone,status,at,gpuLabel FROM events WHERE scope=? AND mode=? ORDER BY at DESC LIMIT 100').bind(scope,mode)),
     db.prepare('SELECT value FROM metadata WHERE key=?').bind('lastBackgroundRun:'+scope).first(),
     db.prepare('SELECT key FROM metadata WHERE key=?').bind(credentialKey(scope)).first(),
     interval(env),
   ]);
-  return json({monitors:monitors.map(present),events,connected:Boolean(saved || envCredentials(env)),savedCredentials:role === 'admin' && Boolean(saved),canConfigure:role === 'admin' && Boolean(env.MONITOR_SECRET_KEY),
+  const activity = events.map(event=>({...event,gpuLabel:event.gpuLabel ?? documentedGpuLabel(event.flavor)}));
+  return json({monitors:monitors.map(present),events:activity,connected:Boolean(saved || envCredentials(env)),savedCredentials:role === 'admin' && Boolean(saved),canConfigure:role === 'admin' && Boolean(env.MONITOR_SECRET_KEY),
     wecomConfigured:role === 'admin' && Boolean(wecomWebhook(env)),
     interval:minutes,lastRun:last ? Number(last.value) : null});
 }
@@ -179,7 +182,7 @@ async function mutate(request,env,scope,mode,id) {
   try {
     if (existing) {
       const changed = item.flavor.toLowerCase() !== existing.flavor.toLowerCase() || item.regionId !== existing.regionId || item.zone.toLowerCase() !== existing.zone.toLowerCase();
-      const reset = changed ? ",status='unknown',confirmed=NULL,checkedAt=NULL,scheduleAnchor=NULL,detail='',lease=NULL,leaseUntil=0" : '';
+      const reset = changed ? ",status='unknown',confirmed=NULL,checkedAt=NULL,scheduleAnchor=NULL,detail='',gpuLabel=NULL,lease=NULL,leaseUntil=0" : '';
       const update = db.prepare(`UPDATE monitors SET flavor=?,region=?,regionId=?,zone=?,cpu=?,ram=?,notifyRestock=COALESCE(?,notifyRestock)${reset} WHERE id=?`)
         .bind(...fields,notifyRestock,id);
       await db.batch(changed || notifyRestock === 0 ? [update,cancelAlerts()] : [update]);
@@ -228,9 +231,9 @@ export async function runChecks(env,{mode='live',scheduledTime=null}={}) {
   if (results.length) {
     const payload = JSON.stringify(results);
     const from = `WITH results AS (SELECT value->>'id' AS id,value->>'event' AS event,value->>'confirmed' AS confirmed,
-      value->>'status' AS status,value->>'at' AS at,value->>'detail' AS detail FROM json_each(?))`;
-    statements.push(db.prepare(`${from} INSERT INTO events (id,scope,mode,flavor,region,zone,status,at)
-      SELECT r.event,m.scope,m.mode,m.flavor,m.region,m.zone,r.status,r.at FROM monitors m JOIN results r ON m.id=r.id
+      value->>'status' AS status,value->>'at' AS at,value->>'detail' AS detail,value->>'gpuLabel' AS gpuLabel FROM json_each(?))`;
+    statements.push(db.prepare(`${from} INSERT INTO events (id,scope,mode,flavor,region,zone,status,at,gpuLabel)
+      SELECT r.event,m.scope,m.mode,m.flavor,m.region,m.zone,r.status,r.at,COALESCE(r.gpuLabel,m.gpuLabel) FROM monitors m JOIN results r ON m.id=r.id
       WHERE m.lease=? AND r.confirmed IS NOT NULL AND (m.confirmed IS NULL OR m.confirmed<>r.confirmed)`).bind(payload,lease));
     if (mode === 'live') {
       statements.push(db.prepare(`${from} DELETE FROM wecom_outbox WHERE completedAt IS NULL AND monitorId IN (
@@ -242,7 +245,7 @@ export async function runChecks(env,{mode='live',scheduledTime=null}={}) {
           WHERE m.lease=? AND m.notifyRestock=1 AND m.confirmed='soldout' AND r.confirmed='available'`).bind(payload,lease));
       }
     }
-    statements.push(db.prepare(`${from} UPDATE monitors SET status=r.status,confirmed=COALESCE(r.confirmed,monitors.confirmed),
+    statements.push(db.prepare(`${from} UPDATE monitors SET status=r.status,confirmed=COALESCE(r.confirmed,monitors.confirmed),gpuLabel=COALESCE(r.gpuLabel,monitors.gpuLabel),
       detail=r.detail,checkedAt=r.at,scheduleAnchor=COALESCE(?,r.at),lease=NULL,leaseUntil=0
       FROM results r WHERE monitors.id=r.id AND monitors.lease=?`).bind(payload,scheduledTime,lease));
   }

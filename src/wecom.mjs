@@ -1,3 +1,5 @@
+import {documentedGpuLabel} from './flavor.mjs';
+
 const webhookPattern = /^https:\/\/qyapi\.weixin\.qq\.com\/cgi-bin\/webhook\/send\?key=[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const retryDelays = [5,15,30];
 
@@ -7,12 +9,16 @@ export function wecomWebhook(env) {
 }
 
 function message(job,dashboardUrl) {
-  if (job.monitorId === null) return '【云栈测试】这是一条企业微信补货通知测试消息。';
+  const simulated = job.mode === 'test';
+  if (job.monitorId === null && !simulated) return '【云栈测试】这是一条企业微信补货通知测试消息。';
   const beijing = new Date(job.at+8*3600000).toISOString().slice(0,16).replace('T',' ');
   const region = job.region.replace(/\s+/g,' ');
-  const lines = ['【云栈补货通知】规格已恢复有货',`规格：${job.flavor}`,`资源池：${region}`,
+  const gpuLabel = job.gpuLabel ?? documentedGpuLabel(job.flavor);
+  const flavor = gpuLabel ? `${gpuLabel}（${job.flavor}）` : job.flavor;
+  const lines = [simulated ? '【云栈模拟补货通知】规格已恢复有货' : '【云栈补货通知】规格已恢复有货',`规格：${flavor}`,`资源池：${region}`,
     `可用区：${job.zone || '不限'}`,`检查时间：${beijing}（北京时间）`];
   if (typeof dashboardUrl === 'string' && /^https:\/\/[^\s@]{1,250}$/.test(dashboardUrl)) lines.push(`查看监控：${dashboardUrl}`);
+  if (simulated) lines.push('此消息用于测试，库存为模拟数据。');
   return lines.join('\n');
 }
 
@@ -44,7 +50,9 @@ export async function drainWeCom(env) {
       AND ((q.monitorId IS NULL AND q.attempts=0) OR (q.monitorId IS NOT NULL AND q.attempts<=?))
     ORDER BY q.monitorId IS NOT NULL,q.nextAttemptAt LIMIT ?
   ) RETURNING id,monitorId,attempts,
+    (SELECT mode FROM events WHERE events.id=wecom_outbox.id) AS mode,
     (SELECT flavor FROM events WHERE events.id=wecom_outbox.id) AS flavor,
+    (SELECT gpuLabel FROM events WHERE events.id=wecom_outbox.id) AS gpuLabel,
     (SELECT region FROM events WHERE events.id=wecom_outbox.id) AS region,
     (SELECT zone FROM events WHERE events.id=wecom_outbox.id) AS zone,
     (SELECT at FROM events WHERE events.id=wecom_outbox.id) AS at`)

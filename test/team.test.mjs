@@ -157,22 +157,25 @@ test('WeCom sends only confirmed restocks for opted-in monitors and claims the t
       return Response.json({errcode:rejectTest ? 45009 : 0});
     }
     assert.match(url,/^https:\/\/ctecs-global\.ctapi\.ctyun\.cn\//);
-    return Response.json({statusCode:800,returnObj:{flavorList:[{flavorName:payload.flavorName,available}]}});
+    const gpu = payload.flavorName === 'pn8i.4xlarge.8' ? {gpuType:'L20',gpuVendor:'Nvidia',gpuCount:1} : {};
+    return Response.json({statusCode:800,returnObj:{flavorList:[{flavorName:payload.flavorName,available,...gpu}]}});
   };
   try {
     env.CTYUN_AK = 'fixture-ak';
     env.CTYUN_SK = 'fixture-sk';
     const admin = await login('admin',adminPassword);
-    const item = {region:'华东1',regionId:'east',zone:'east1',flavor:'c7.notice',notifyRestock:true};
+    const item = {region:'华东1',regionId:'east',zone:'east1',flavor:'p8a.6xlarge.4',notifyRestock:true};
     env.WECOM_WEBHOOK_URL = webhook.replace('.com/','.com.invalid/');
     assert.equal((await request('/api/monitors','POST',item,admin)).status,409);
     env.WECOM_WEBHOOK_URL = webhook;
+    env.WECOM_DASHBOARD_URL = 'https://fixture.example/';
     const saved = await request('/api/monitors','POST',item,admin);
     assert.equal(saved.status,201);
     const {id} = await saved.json();
-    assert.equal((await request('/api/monitors','POST',{...item,flavor:'c7.silent',notifyRestock:undefined},admin)).status,201);
+    assert.equal((await request('/api/monitors','POST',{...item,flavor:'pn8i.4xlarge.8',notifyRestock:undefined},admin)).status,201);
     const dashboard = await (await request('/api/dashboard','GET',null,admin)).text();
     assert.equal(JSON.parse(dashboard).wecomConfigured,true);
+    assert.equal(JSON.parse(dashboard).monitors.find(row=>row.id===id).gpuLabel,'NVIDIA A100 × 1');
     assert.doesNotMatch(dashboard,/qyapi|00000000-0000-4000/);
     let scheduledTime = Math.floor(Date.now()/300000)*300000;
     async function check() {
@@ -189,8 +192,11 @@ test('WeCom sends only confirmed restocks for opted-in monitors and claims the t
     await check();
     await check();
     assert.equal(messages.length,1);
-    assert.match(messages[0],/c7\.notice\n资源池：华东1\n可用区：east1\n检查时间：.*北京时间/);
+    assert.match(messages[0],/NVIDIA A100 × 1（p8a\.6xlarge\.4）\n资源池：华东1\n可用区：east1\n检查时间：.*北京时间/);
     assert.equal(db.prepare("SELECT COUNT(*) AS count FROM wecom_outbox WHERE outcome='sent'").get().count,1);
+    const refreshed = await (await request('/api/dashboard','GET',null,admin)).json();
+    assert.equal(refreshed.monitors.find(row=>row.flavor==='pn8i.4xlarge.8').gpuLabel,'NVIDIA L20 × 1');
+    assert.equal(refreshed.events.find(row=>row.flavor==='pn8i.4xlarge.8').gpuLabel,'NVIDIA L20 × 1');
 
     assert.equal((await request(`/api/monitors/${id}`,'PATCH',{...item,notifyRestock:false},admin)).status,200);
     available = false;
@@ -200,11 +206,14 @@ test('WeCom sends only confirmed restocks for opted-in monitors and claims the t
     assert.equal(messages.length,1);
 
     rejectTest = true;
+    db.prepare("INSERT INTO events(id,scope,mode,flavor,region,zone,status,at) VALUES ('fixture-test','team','test','p8a.6xlarge.4','华南2','可用区 1','available',?)").run(Date.now());
     db.prepare('INSERT INTO wecom_outbox(id,nextAttemptAt) VALUES (?,?)').run('fixture-test',0);
     await check();
     await check();
     assert.equal(messages.length,2);
-    assert.match(messages[1],/^【云栈测试】/);
+    assert.match(messages[1],/^【云栈模拟补货通知】/);
+    assert.match(messages[1],/NVIDIA A100 × 1（p8a\.6xlarge\.4）/);
+    assert.match(messages[1],/查看监控：https:\/\/fixture\.example\/\n此消息用于测试，库存为模拟数据。$/);
     const testJob = db.prepare("SELECT attempts,outcome FROM wecom_outbox WHERE id='fixture-test'").get();
     assert.equal(testJob.attempts,1);
     assert.equal(testJob.outcome,'wecom_45009');
@@ -269,7 +278,7 @@ test('catalog lists authorized pools, named zones and sold-out flavors',async ()
     assert.deepEqual(await get('zones?regionId=south'),[{id:'cn-south2-az1',name:'可用区 1'}]);
     const items = await get('flavors?regionId=south&zone=cn-south2-az1');
     const target = items.find(row=>row.name==='p8a.6xlarge.4');
-    assert.deepEqual(target,{id:'p8a.6xlarge.4',name:'p8a.6xlarge.4',cpu:24,ram:96,available:false});
+    assert.deepEqual(target,{id:'p8a.6xlarge.4',name:'p8a.6xlarge.4',cpu:24,ram:96,gpuLabel:'NVIDIA A100 × 1',available:false});
     const region = pools.find(row=>row.id==='south');
     const saved = await request('/api/monitors','POST',{
       flavor:target.id,region:region.name,regionId:region.id,zone:'cn-south2-az1',cpu:target.cpu,ram:target.ram,
