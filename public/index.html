@@ -17,7 +17,7 @@
       <p class="lead">登录团队账号，查看云主机库存。</p>
       <form id="login-form" class="form-grid">
         <label class="wide">账号<input name="username" autocomplete="username" spellcheck="false" maxlength="32" required></label>
-        <label class="wide">密码<input name="password" type="password" autocomplete="current-password" maxlength="128" required></label>
+        <div class="wide"><label>密码<input name="password" type="password" autocomplete="current-password" aria-describedby="login-password-hint" minlength="11" maxlength="128" required></label><small id="login-password-hint" class="field-hint">密码须为 11–128 个字符。</small></div>
         <p class="wide error-text" id="login-error" role="alert" hidden></p>
         <button type="submit" class="btn primary wide">登录</button>
       </form>

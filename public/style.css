@@ -148,6 +148,7 @@ dialog::backdrop{background:#18213b80}
 .login-card h1{font-size:25px;margin-top:16px}
 .login-card form{margin-top:22px}
 .login-card input{height:41px}
+.login-card .field-hint{display:block;margin-top:5px;color:var(--muted);font-size:12px;font-weight:400}
 .sidebar-bottom button{display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:8px;border:0;background:none;color:inherit;font-weight:600;font-size:14px;text-align:left;width:100%}
 .sidebar-bottom button svg{width:18px;height:18px}
 .sidebar-bottom button:hover{background:#272c47;color:#fff}

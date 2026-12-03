@@ -207,3 +207,18 @@ test('catalog lists authorized pools, named zones and sold-out flavors',async ()
     db.close();
   }
 });
+
+test('an eleven-character Cloudflare administrator password works after rotation',async ()=>{
+  const {db,env,request,login} = await setup();
+  try {
+    const original = await login('admin',adminPassword);
+    env.ADMIN_PASSWORD = 'fixture11!x';
+    assert.equal(env.ADMIN_PASSWORD.length,11);
+    assert.equal((await request('/api/dashboard','GET',null,original)).status,401);
+    assert.equal((await request('/api/session','POST',{username:'admin',password:adminPassword})).status,401);
+    const rotated = await login('admin',env.ADMIN_PASSWORD);
+    assert.equal((await request('/api/dashboard','GET',null,rotated)).status,200);
+    const shortPassword = 'fixture10!';
+    assert.equal((await request('/api/accounts','POST',{username:'colleague',password:shortPassword},rotated)).status,400);
+  } finally { db.close(); }
+});

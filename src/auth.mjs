@@ -6,7 +6,7 @@ const lifetime = 12 * 60 * 60;
 const usernamePattern = /^[a-z0-9][a-z0-9_.-]{2,31}$/;
 const adminName = env => (env.ADMIN_USERNAME || 'admin').toLowerCase();
 const cleanUsername = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
-const validPassword = password => typeof password === 'string' && password.length >= 12 && password.length <= 128;
+const validPassword = password => typeof password === 'string' && password.length >= 11 && password.length <= 128;
 const random = length => crypto.getRandomValues(new Uint8Array(length));
 const hex = bytes => Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,'0')).join('');
 const fromHex = value => Uint8Array.from(value.match(/.{2}/g),pair=>Number.parseInt(pair,16));
@@ -121,7 +121,7 @@ export async function handleAccounts(request,env,actor) {
     return result[0].meta.changes ? json({saved:true}) : fail(404,'未找到该账号。');
   }
   if (!['POST','PATCH'].includes(request.method)) return fail(405,'不支持此操作。');
-  if (!validPassword(input?.password)) return fail(400,'密码长度需为 12–128 个字符。');
+  if (!validPassword(input?.password)) return fail(400,'密码长度需为 11–128 个字符。');
   const salt = hex(random(16));
   const hash = await hashPassword(input.password,salt);
   if (request.method === 'POST') {
@@ -139,7 +139,7 @@ export async function handleAccounts(request,env,actor) {
 export async function changePassword(request,env,actor) {
   if (actor.role !== 'viewer') return fail(403,'管理员密码由 Cloudflare Secret 管理。');
   const input = await readJson(request);
-  if (!validPassword(input?.currentPassword) || !validPassword(input?.password)) return fail(400,'密码长度需为 12–128 个字符。');
+  if (!validPassword(input?.currentPassword) || !validPassword(input?.password)) return fail(400,'密码长度需为 11–128 个字符。');
   const db = env.DB;
   const user = await db.prepare('SELECT passwordSalt,passwordHash FROM team_users WHERE username=? AND enabled=1').bind(actor.username).first();
   if (!user || !(await sameDigest(await hashPassword(input.currentPassword,user.passwordSalt),user.passwordHash))) return fail(403,'当前密码不正确。');
