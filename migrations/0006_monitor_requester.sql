@@ -1,0 +1,1 @@
+ALTER TABLE monitors ADD COLUMN requester TEXT NOT NULL DEFAULT '';

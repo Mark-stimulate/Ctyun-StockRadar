@@ -124,11 +124,11 @@ function tableContent() {
   if (!items.length) {
     return `<div class="empty">${data.monitors.length ? '没有符合筛选条件的规格。' : `还没有监控规格。${canEdit() ? `<br>${btn('添加第一个监控','plus','add','primary')}` : ''}`}</div>`;
   }
-  return `<div class="table-scroll"><table class="inventory-table"><thead><tr><th>实例规格</th><th>地域 / 可用区</th><th>库存状态</th><th class="checked-col">最近检查</th><th>操作</th></tr></thead><tbody>${displayed.map(item=>{
+  return `<div class="table-scroll"><table class="inventory-table"><thead><tr><th>实例规格</th><th>地域 / 可用区</th><th>需求人</th><th>库存状态</th><th class="checked-col">最近检查</th><th>操作</th></tr></thead><tbody>${displayed.map(item=>{
     const status = shownStatus(item);
     const hardware = item.cpu && item.ram ? `${item.cpu} vCPU · ${item.ram} GiB` : '';
     const detail = [item.gpuLabel && item.flavor,hardware].filter(Boolean).join(' · ');
-    return `<tr><td><div class="resource"><span class="resource-icon purple">${icon('server')}</span><div><strong>${e(item.gpuLabel || item.flavor)}</strong>${detail ? `<small>${e(detail)}</small>` : ''}</div></div></td><td><div class="location"><strong>${e(item.region)}</strong><small>${e(item.zone || '全部可用区')}</small></div></td><td><span class="pill ${status}" title="${e(item.detail)}">${statuses[status]}</span></td><td class="time checked-col" title="${e(date(item.checkedAt))}">${time(item.checkedAt)}</td><td class="row-actions"><button type="button" class="icon-button" data-act="details" data-id="${item.id}" title="查看监控" aria-label="查看 ${e(flavorTitle(item.flavor,item.gpuLabel))} 监控">${icon('dots')}</button></td></tr>`;
+    return `<tr><td><div class="resource"><span class="resource-icon purple">${icon('server')}</span><div><strong>${e(item.gpuLabel || item.flavor)}</strong>${detail ? `<small>${e(detail)}</small>` : ''}</div></div></td><td><div class="location"><strong>${e(item.region)}</strong><small>${e(item.zone || '全部可用区')}</small></div></td><td><span class="requester" title="${e(item.requester)}">${e(item.requester || '—')}</span></td><td><span class="pill ${status}" title="${e(item.detail)}">${statuses[status]}</span></td><td class="time checked-col" title="${e(date(item.checkedAt))}">${time(item.checkedAt)}</td><td class="row-actions"><button type="button" class="icon-button" data-act="details" data-id="${item.id}" title="查看监控" aria-label="查看 ${e(flavorTitle(item.flavor,item.gpuLabel))} 监控">${icon('dots')}</button></td></tr>`;
   }).join('')}</tbody></table></div><div class="table-footer"><span>显示 ${displayed.length} / ${items.length} 个监控项</span><span>北京时间</span></div>`;
 }
 function timeline(full) {
@@ -249,8 +249,8 @@ function form(item = {}) {
       <div class="wide">${catalogSelect('实例规格','flavor','请先选择资源池',true)}</div>
       <p class="catalog-meta wide" id="flavor-meta" aria-live="polite" hidden></p>
       <div class="catalog-notice wide" id="flavor-notice" hidden><p class="error-text" role="status"></p>${btn('重试','','catalog-retry')}</div>
-      <label class="wide">需求备注（可选）<input type="text" name="note" value="${e(item.note ?? '')}" maxlength="200" placeholder="例如 李同事 · 华东项目">
-        <small class="field-hint">可记录需求同事。补货通知会带上这条备注。</small></label>
+      <label class="wide">需求人（可选）<input type="text" name="requester" value="${e(item.requester ?? '')}" maxlength="40" placeholder="同事姓名" aria-describedby="requester-help">
+        <small id="requester-help" class="field-hint">只填同事姓名。企微补货通知会显示需求人。</small></label>
       ${mode === 'live' && data.wecomConfigured ? `<div class="wide notify-field">
         <label class="notify-option"><input type="checkbox" name="notifyRestock" aria-describedby="notify-help" ${item.notifyRestock?'checked':''}>恢复有货时发送企微通知</label>
         <small id="notify-help" class="field-hint">库存从售罄变为有货时，向已配置的企业微信群推送。</small></div>` : ''}
@@ -401,8 +401,8 @@ function setupCatalogPicker(formElement,item,pickerMode) {
 function details(item) {
   const status = shownStatus(item);
   const notice = mode === 'live' && canEdit() && data.wecomConfigured ? `<p>企微补货通知${item.notifyRestock?'已开启':'已关闭'}</p>` : '';
-  const note = item.note ? `<p>需求备注：${e(item.note)}</p>` : '';
-  dialog('监控详情',`<div class="dialog-body"><p><strong>${e(flavorTitle(item.flavor,item.gpuLabel))}</strong> · ${e(item.region)}${item.zone?` · ${e(item.zone)}`:''}</p><p><span class="pill ${status}">${statuses[status]}</span> · 最近检查 ${date(item.checkedAt)}</p>${note}${item.detail? `<p>${e(item.detail)}</p>`:''}${notice}</div>`,`<div class="dialog-footer" data-id="${item.id}">${canEdit() ? btn('删除','','delete','danger') + btn(item.enabled?'暂停':'恢复','','toggle') + btn('编辑','','edit','primary') : btn('关闭','','close')}</div>`);
+  const requester = item.requester ? `<p class="requester-detail">需求人：${e(item.requester)}</p>` : '';
+  dialog('监控详情',`<div class="dialog-body"><p><strong>${e(flavorTitle(item.flavor,item.gpuLabel))}</strong> · ${e(item.region)}${item.zone?` · ${e(item.zone)}`:''}</p><p><span class="pill ${status}">${statuses[status]}</span> · 最近检查 ${date(item.checkedAt)}</p>${requester}${item.detail? `<p>${e(item.detail)}</p>`:''}${notice}</div>`,`<div class="dialog-footer" data-id="${item.id}">${canEdit() ? btn('删除','','delete','danger') + btn(item.enabled?'暂停':'恢复','','toggle') + btn('编辑','','edit','primary') : btn('关闭','','close')}</div>`);
 }
 
 function credentialsForm() {

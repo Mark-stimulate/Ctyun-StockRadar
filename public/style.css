@@ -105,6 +105,8 @@ tbody tr:hover{background:#fafaff}
 .resource{display:flex;align-items:center;gap:9px}
 .resource strong,.location strong{display:block;font-size:13px;font-weight:670}
 .resource small,.location small{display:block;margin-top:4px;color:var(--subtle);font-size:12px}
+.requester{display:block;max-width:9rem;overflow:hidden;text-overflow:ellipsis}
+.requester-detail{overflow-wrap:anywhere}
 .pill{display:inline-flex;align-items:center;gap:5px;padding:4px 7px;border-radius:5px;font-size:12px;font-weight:650}
 .pill::before{content:"";width:6px;height:6px;background:currentColor;border-radius:50%}
 .pill.available{background:#e8f8ef;color:#137853}
@@ -169,6 +171,7 @@ dialog::backdrop{background:#18213b80}
   .inventory-table th:first-child,.inventory-table td:first-child,.accounts-table th:first-child,.accounts-table td:first-child{padding-left:12px}
   .inventory-table th:last-child,.inventory-table td:last-child,.accounts-table th:last-child,.accounts-table td:last-child{padding-right:10px}
   .inventory-table .resource strong,.inventory-table .location strong,.inventory-table .location small,.accounts-table td:first-child strong{display:block;max-width:26vw;overflow:hidden;text-overflow:ellipsis}
+  .inventory-table .requester{max-width:18vw}
   .inventory-table .row-actions .icon-button{width:34px;height:38px}
   .accounts-table .account-actions{flex-wrap:wrap}
 }
