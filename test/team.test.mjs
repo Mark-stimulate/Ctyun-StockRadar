@@ -196,8 +196,8 @@ test('WeCom sends only confirmed restocks for opted-in monitors and claims the t
     await check();
     assert.equal(messages.length,1);
     assert.match(messages[0],/NVIDIA A100 × 1（p8a\.6xlarge\.4）\n资源池：华东1\n可用区：east1\n检查时间：.*北京时间/);
-    assert.match(messages[0],/\n需求人：张同事\n查看监控：/);
-    assert.doesNotMatch(messages[0],/备注：|旧项目/);
+    assert.match(messages[0],/\n需求人：张同事$/);
+    assert.doesNotMatch(messages[0],/备注：|旧项目|查看监控：|https?:\/\//);
     assert.equal(db.prepare("SELECT COUNT(*) AS count FROM wecom_outbox WHERE outcome='sent'").get().count,1);
     const refreshed = await (await request('/api/dashboard','GET',null,admin)).json();
     assert.equal(refreshed.monitors.find(row=>row.flavor==='pn8i.4xlarge.8').gpuLabel,'NVIDIA L20 × 1');
@@ -223,9 +223,9 @@ test('WeCom sends only confirmed restocks for opted-in monitors and claims the t
     await check();
     assert.equal(messages.length,2);
     assert.match(messages[1],/^【云栈模拟补货通知】/);
-    assert.doesNotMatch(messages[1],/需求人：|备注：/);
+    assert.doesNotMatch(messages[1],/需求人：|备注：|查看监控：|https?:\/\//);
     assert.match(messages[1],/NVIDIA A100 × 1（p8a\.6xlarge\.4）/);
-    assert.match(messages[1],/查看监控：https:\/\/fixture\.example\/\n此消息用于测试，库存为模拟数据。$/);
+    assert.match(messages[1],/\n此消息用于测试，库存为模拟数据。$/);
     const testJob = db.prepare("SELECT attempts,outcome FROM wecom_outbox WHERE id='fixture-test'").get();
     assert.equal(testJob.attempts,1);
     assert.equal(testJob.outcome,'wecom_45009');
