@@ -169,13 +169,16 @@ test('WeCom sends only confirmed restocks for opted-in monitors and claims the t
     assert.equal((await request('/api/monitors','POST',item,admin)).status,409);
     env.WECOM_WEBHOOK_URL = webhook;
     env.WECOM_DASHBOARD_URL = 'https://fixture.example/';
-    const saved = await request('/api/monitors','POST',item,admin);
+    assert.equal((await request('/api/monitors','POST',{...item,note:'长'.repeat(201)},admin)).status,400);
+    const saved = await request('/api/monitors','POST',{...item,note:' 张同事\n 华东项目 '},admin);
     assert.equal(saved.status,201);
     const {id} = await saved.json();
     assert.equal((await request('/api/monitors','POST',{...item,flavor:'pn8i.4xlarge.8',notifyRestock:undefined},admin)).status,201);
     const dashboard = await (await request('/api/dashboard','GET',null,admin)).text();
     assert.equal(JSON.parse(dashboard).wecomConfigured,true);
-    assert.equal(JSON.parse(dashboard).monitors.find(row=>row.id===id).gpuLabel,'NVIDIA A100 × 1');
+    const monitor = JSON.parse(dashboard).monitors.find(row=>row.id===id);
+    assert.equal(monitor.gpuLabel,'NVIDIA A100 × 1');
+    assert.equal(monitor.note,'张同事 华东项目');
     assert.doesNotMatch(dashboard,/qyapi|00000000-0000-4000/);
     let scheduledTime = Math.floor(Date.now()/300000)*300000;
     async function check() {
@@ -193,12 +196,17 @@ test('WeCom sends only confirmed restocks for opted-in monitors and claims the t
     await check();
     assert.equal(messages.length,1);
     assert.match(messages[0],/NVIDIA A100 × 1（p8a\.6xlarge\.4）\n资源池：华东1\n可用区：east1\n检查时间：.*北京时间/);
+    assert.match(messages[0],/\n备注：张同事 华东项目\n查看监控：/);
     assert.equal(db.prepare("SELECT COUNT(*) AS count FROM wecom_outbox WHERE outcome='sent'").get().count,1);
     const refreshed = await (await request('/api/dashboard','GET',null,admin)).json();
     assert.equal(refreshed.monitors.find(row=>row.flavor==='pn8i.4xlarge.8').gpuLabel,'NVIDIA L20 × 1');
+    assert.equal(refreshed.monitors.find(row=>row.flavor==='pn8i.4xlarge.8').note,'');
     assert.equal(refreshed.events.find(row=>row.flavor==='pn8i.4xlarge.8').gpuLabel,'NVIDIA L20 × 1');
 
     assert.equal((await request(`/api/monitors/${id}`,'PATCH',{...item,notifyRestock:false},admin)).status,200);
+    assert.equal(db.prepare('SELECT note FROM monitors WHERE id=?').get(id).note,'张同事 华东项目');
+    assert.equal((await request(`/api/monitors/${id}`,'PATCH',{...item,notifyRestock:false,note:''},admin)).status,200);
+    assert.equal(db.prepare('SELECT note FROM monitors WHERE id=?').get(id).note,'');
     available = false;
     await check();
     available = true;
@@ -212,6 +220,7 @@ test('WeCom sends only confirmed restocks for opted-in monitors and claims the t
     await check();
     assert.equal(messages.length,2);
     assert.match(messages[1],/^【云栈模拟补货通知】/);
+    assert.doesNotMatch(messages[1],/备注：/);
     assert.match(messages[1],/NVIDIA A100 × 1（p8a\.6xlarge\.4）/);
     assert.match(messages[1],/查看监控：https:\/\/fixture\.example\/\n此消息用于测试，库存为模拟数据。$/);
     const testJob = db.prepare("SELECT attempts,outcome FROM wecom_outbox WHERE id='fixture-test'").get();

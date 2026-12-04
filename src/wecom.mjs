@@ -17,6 +17,7 @@ function message(job,dashboardUrl) {
   const flavor = gpuLabel ? `${gpuLabel}（${job.flavor}）` : job.flavor;
   const lines = [simulated ? '【云栈模拟补货通知】规格已恢复有货' : '【云栈补货通知】规格已恢复有货',`规格：${flavor}`,`资源池：${region}`,
     `可用区：${job.zone || '不限'}`,`检查时间：${beijing}（北京时间）`];
+  if (job.note) lines.push(`备注：${job.note}`);
   if (typeof dashboardUrl === 'string' && /^https:\/\/[^\s@]{1,250}$/.test(dashboardUrl)) lines.push(`查看监控：${dashboardUrl}`);
   if (simulated) lines.push('此消息用于测试，库存为模拟数据。');
   return lines.join('\n');
@@ -50,6 +51,7 @@ export async function drainWeCom(env) {
       AND ((q.monitorId IS NULL AND q.attempts=0) OR (q.monitorId IS NOT NULL AND q.attempts<=?))
     ORDER BY q.monitorId IS NOT NULL,q.nextAttemptAt LIMIT ?
   ) RETURNING id,monitorId,attempts,
+    (SELECT note FROM monitors WHERE monitors.id=wecom_outbox.monitorId) AS note,
     (SELECT mode FROM events WHERE events.id=wecom_outbox.id) AS mode,
     (SELECT flavor FROM events WHERE events.id=wecom_outbox.id) AS flavor,
     (SELECT gpuLabel FROM events WHERE events.id=wecom_outbox.id) AS gpuLabel,
