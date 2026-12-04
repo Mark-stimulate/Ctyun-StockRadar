@@ -12,7 +12,6 @@ export default defineConfig({
     env:{
       DB:bindings.d1({name:'ctyun-stockradar',id:process.env.STOCK_D1_ID}),
       MONITOR_INTERVAL_MINUTES:bindings.text('5'),
-      WECOM_DASHBOARD_URL:bindings.text('https://ctyunstock.meowchat.cc/'),
       ADMIN_PASSWORD:bindings.secret(),
       MONITOR_SECRET_KEY:bindings.secret(),
     },

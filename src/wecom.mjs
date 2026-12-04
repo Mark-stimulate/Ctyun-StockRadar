@@ -8,7 +8,7 @@ export function wecomWebhook(env) {
   return webhookPattern.test(value) ? value : null;
 }
 
-function message(job,dashboardUrl) {
+function message(job) {
   const simulated = job.mode === 'test';
   if (job.monitorId === null && !simulated) return '【云栈测试】这是一条企业微信补货通知测试消息。';
   const beijing = new Date(job.at+8*3600000).toISOString().slice(0,16).replace('T',' ');
@@ -18,7 +18,6 @@ function message(job,dashboardUrl) {
   const lines = [simulated ? '【云栈模拟补货通知】规格已恢复有货' : '【云栈补货通知】规格已恢复有货',`规格：${flavor}`,`资源池：${region}`,
     `可用区：${job.zone || '不限'}`,`检查时间：${beijing}（北京时间）`];
   if (job.requester) lines.push(`需求人：${job.requester}`);
-  if (typeof dashboardUrl === 'string' && /^https:\/\/[^\s@]{1,250}$/.test(dashboardUrl)) lines.push(`查看监控：${dashboardUrl}`);
   if (simulated) lines.push('此消息用于测试，库存为模拟数据。');
   return lines.join('\n');
 }
@@ -62,7 +61,7 @@ export async function drainWeCom(env) {
   if (!jobs.length) return;
 
   const updates = await Promise.all(jobs.map(async job=>{
-    const result = await send(url,message(job,env.WECOM_DASHBOARD_URL));
+    const result = await send(url,message(job));
     const at = Date.now();
     const delay = job.monitorId && result.retry ? retryDelays[job.attempts-1] : null;
     if (result.outcome !== 'sent') console.warn({message:'企微通知未确认送达',outcome:result.outcome});
