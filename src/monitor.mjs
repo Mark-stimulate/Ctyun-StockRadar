@@ -64,7 +64,7 @@ async function saveInterval(request,env) {
 const present = row => ({
   id:row.id, flavor:row.flavor, region:row.region, regionId:row.regionId, zone:row.zone,
   cpu:row.cpu, ram:row.ram, enabled:Boolean(row.enabled), status:row.status,
-  checkedAt:row.checkedAt, detail:row.detail, note:row.note, notifyRestock:Boolean(row.notifyRestock),
+  checkedAt:row.checkedAt, detail:row.detail, requester:row.requester, notifyRestock:Boolean(row.notifyRestock),
   gpuLabel:row.gpuLabel ?? documentedGpuLabel(row.flavor),
 });
 
@@ -176,8 +176,8 @@ async function mutate(request,env,scope,mode,id) {
   }
   const item = normalize(input,mode);
   if (!item) return fail(400,'请核对规格编码、资源池、可用区和硬件参数。');
-  const note = typeof input.note === 'string' ? input.note.replace(/\s+/g,' ').trim() : null;
-  if (input.note !== undefined && (note === null || note.length > 200)) return fail(400,'备注须为不超过 200 字符的文本。');
+  const requester = typeof input.requester === 'string' ? input.requester.replace(/\s+/g,' ').trim() : null;
+  if (input.requester !== undefined && (requester === null || requester.length > 40)) return fail(400,'需求人须为不超过 40 字符的姓名。');
   const notifyRestock = mode !== 'live' ? 0 : typeof input.notifyRestock === 'boolean' ? Number(input.notifyRestock) : null;
   if (notifyRestock === 1 && !wecomWebhook(env)) return fail(409,'请先在 Cloudflare 配置企业微信 Webhook。');
   const fields = [item.flavor,item.region,item.regionId,item.zone,item.cpu,item.ram];
@@ -185,15 +185,15 @@ async function mutate(request,env,scope,mode,id) {
     if (existing) {
       const changed = item.flavor.toLowerCase() !== existing.flavor.toLowerCase() || item.regionId !== existing.regionId || item.zone.toLowerCase() !== existing.zone.toLowerCase();
       const reset = changed ? ",status='unknown',confirmed=NULL,checkedAt=NULL,scheduleAnchor=NULL,detail='',gpuLabel=NULL,lease=NULL,leaseUntil=0" : '';
-      const update = db.prepare(`UPDATE monitors SET flavor=?,region=?,regionId=?,zone=?,cpu=?,ram=?,note=COALESCE(?,note),notifyRestock=COALESCE(?,notifyRestock)${reset} WHERE id=?`)
-        .bind(...fields,note,notifyRestock,id);
+      const update = db.prepare(`UPDATE monitors SET flavor=?,region=?,regionId=?,zone=?,cpu=?,ram=?,requester=COALESCE(?,requester),notifyRestock=COALESCE(?,notifyRestock)${reset} WHERE id=?`)
+        .bind(...fields,requester,notifyRestock,id);
       await db.batch(changed || notifyRestock === 0 ? [update,cancelAlerts()] : [update]);
       return json({id});
     }
     const monitorId = crypto.randomUUID();
-    const saved = await db.prepare(`INSERT INTO monitors (id,scope,mode,flavor,region,regionId,zone,cpu,ram,createdAt,notifyRestock,note)
+    const saved = await db.prepare(`INSERT INTO monitors (id,scope,mode,flavor,region,regionId,zone,cpu,ram,createdAt,notifyRestock,requester)
       SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM monitors WHERE scope=? AND mode=?) < 40`)
-      .bind(monitorId,scope,mode,...fields,Date.now(),notifyRestock ?? 0,note ?? '',scope,mode).run();
+      .bind(monitorId,scope,mode,...fields,Date.now(),notifyRestock ?? 0,requester ?? '',scope,mode).run();
     return saved.meta.changes ? json({id:monitorId},201) : fail(409,'每种模式最多保存 40 个监控项。');
   } catch (error) {
     if (String(error).includes('UNIQUE constraint failed')) return fail(409,'该资源池和可用区已配置此规格。');
