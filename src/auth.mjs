@@ -113,6 +113,13 @@ export async function handleAccounts(request,env,actor) {
   const input = await readJson(request);
   const username = cleanUsername(input?.username);
   if (!usernamePattern.test(username) || username === adminName(env)) return fail(400,'账号需为 3–32 位字母、数字、下划线、点号或连字符。');
+  if (request.method === 'DELETE') {
+    const [deleted] = await db.batch([
+      db.prepare('DELETE FROM team_users WHERE username=?').bind(username),
+      db.prepare("DELETE FROM team_sessions WHERE username=? AND role='viewer'").bind(username),
+    ]);
+    return deleted.meta.changes ? json({deleted:true}) : fail(404,'未找到该账号。');
+  }
   if (request.method === 'PATCH' && typeof input?.enabled === 'boolean') {
     const result = await db.batch([
       db.prepare('UPDATE team_users SET enabled=? WHERE username=?').bind(Number(input.enabled),username),
