@@ -49,10 +49,21 @@ async function requestCtyun(path, params, env, method = 'GET', fetcher = fetch) 
   try {
     // Workers support manual redirects. Keep signed headers on the configured origin.
     response = await fetcher(url.href,{method,headers,body,redirect:'manual',signal:AbortSignal.timeout(9000)});
-  } catch {
-    throw new Error('暂时无法连接天翼云，请稍后重试。');
+  } catch (error) {
+    const timeout = error.name === 'TimeoutError' || error.name === 'AbortError';
+    throw Object.assign(new Error(timeout ? '天翼云请求超时（9 秒）。' : '暂时无法连接天翼云，请稍后重试。'),{retry:true});
   }
-  if (!response.ok) throw new Error(`天翼云接口返回 HTTP ${response.status}。`);
+  if (!response.ok) {
+    let code = '';
+    if (response.status === 530) {
+      const body = await response.text().catch(()=>'');
+      const match = body.match(/(?:error(?:\s+code)?[\s:<>"=-]*)(1\d{3})\b/i);
+      if (match) code = `（错误码 ${match[1]}）`;
+    }
+    throw Object.assign(new Error(`天翼云接口返回 HTTP ${response.status}${code}。`),{
+      retry:response.status === 408 || response.status === 429 || response.status >= 500,
+    });
+  }
   try { return await response.json(); }
   catch { throw new Error('天翼云返回了无法识别的响应。'); }
 }
@@ -115,13 +126,21 @@ export async function listFlavors(regionId,zone,env) {
   })).sort(byName);
 }
 
-export async function lookup(monitor, env, fetcher = fetch) {
+export async function lookup(monitor, env, retryBudget, fetcher = fetch) {
   const request = {regionID:monitor.regionId, flavorName:monitor.flavor};
   if (monitor.zone) request.azName = monitor.zone;
-  try {
-    const payload = await requestCtyun(flavorsPath,request,env,'POST',fetcher);
-    return readAvailability(payload,monitor);
-  } catch (error) {
-    return {status:'error',detail:error.message};
+  const delays = [3000,8000];
+  for (let attempt=0; ; attempt++) {
+    try {
+      const payload = await requestCtyun(flavorsPath,request,env,'POST',fetcher);
+      return {...readAvailability(payload,monitor),attempts:attempt+1};
+    } catch (error) {
+      const delay = delays[attempt];
+      const retry = error.retry && delay && retryBudget.remaining > 0;
+      console.warn({message:'天翼云库存请求失败',attempt:attempt+1,reason:error.message,willRetry:Boolean(retry)});
+      if (!retry) return {status:'error',detail:error.message,attempts:attempt+1};
+      retryBudget.remaining--;
+      await new Promise(resolve=>setTimeout(resolve,delay));
+    }
   }
 }
