@@ -217,8 +217,9 @@ test('WeCom sends only confirmed restocks for opted-in monitors and claims the t
     assert.equal(messages.length,1);
 
     rejectTest = true;
-    db.prepare("INSERT INTO events(id,scope,mode,flavor,region,zone,status,at) VALUES ('fixture-test','team','test','p8a.6xlarge.4','华南2','可用区 1','available',?)").run(Date.now());
-    db.prepare('INSERT INTO wecom_outbox(id,nextAttemptAt) VALUES (?,?)').run('fixture-test',0);
+    const testRequest = {id,action:'test',confirm:true,nonce:crypto.randomUUID()};
+    assert.equal((await request('/api/notifications','POST',testRequest,admin)).status,200);
+    assert.equal((await request('/api/notifications','POST',testRequest,admin)).status,409);
     await check();
     await check();
     assert.equal(messages.length,2);
@@ -226,7 +227,7 @@ test('WeCom sends only confirmed restocks for opted-in monitors and claims the t
     assert.doesNotMatch(messages[1],/需求人：|备注：|查看监控：|https?:\/\//);
     assert.match(messages[1],/NVIDIA A100 × 1（p8a\.6xlarge\.4）/);
     assert.match(messages[1],/\n此消息用于测试，库存为模拟数据。$/);
-    const testJob = db.prepare("SELECT attempts,outcome FROM wecom_outbox WHERE id='fixture-test'").get();
+    const testJob = db.prepare("SELECT attempts,outcome FROM wecom_outbox WHERE id=?").get('test-'+testRequest.nonce);
     assert.equal(testJob.attempts,1);
     assert.equal(testJob.outcome,'wecom_45009');
   } finally {
@@ -355,4 +356,132 @@ test('team accounts accept ten-character passwords and enforce an eight-characte
     assert.equal((await request('/api/dashboard','GET',null,viewer)).status,401);
     await login(username,resetPassword);
   } finally { db.close(); }
+});
+
+test('shared monitors expire per person, mention only active IDs and archive only after delivery',async ()=>{
+  const {db,env,request,login} = await setup();
+  const originalFetch = globalThis.fetch;
+  const messages = [];
+  let available = false;
+  let accepted = false;
+  let queries = 0;
+  env.CTYUN_AK = 'fixture-ak';
+  env.CTYUN_SK = 'fixture-sk';
+  env.WECOM_WEBHOOK_URL = 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=00000000-0000-4000-8000-000000000000';
+  globalThis.fetch = async (url,options)=>{
+    if (url===env.WECOM_WEBHOOK_URL) {
+      messages.push(JSON.parse(options.body).text);
+      return Response.json({errcode:accepted?0:45009});
+    }
+    queries++;
+    return Response.json({statusCode:800,returnObj:{flavorList:[{flavorName:'a.1',available}]}});
+  };
+  try {
+    const admin = await login('admin',adminPassword);
+    const people = [{name:'同事甲',userId:'alpha'},{name:'同事乙',userId:'beta',expiresAt:Date.now()-1000}];
+    const item = {flavor:'a.1',regionId:'east',region:'华东',notifyRestock:true,policy:'once',subscribers:people};
+    const {id} = await (await request('/api/monitors','POST',item,admin)).json();
+    const dashboard = async ()=> (await (await request('/api/dashboard','GET',null,admin)).json()).monitors[0];
+    assert.equal((await dashboard()).requester,'同事甲');
+    const now=Date.now();
+    await worker.scheduled({scheduledTime:now},env);
+    available=true;
+    await worker.scheduled({scheduledTime:now+300000},env);
+    assert.equal(queries,2);
+    assert.deepEqual(messages[0].mentioned_list,['alpha']);
+    assert.doesNotMatch(messages[0].content,/同事乙/);
+    assert.equal((await dashboard()).archived,false);
+    db.prepare('UPDATE wecom_outbox SET nextAttemptAt=0').run();
+    accepted=true;
+    await worker.scheduled({scheduledTime:now+360000},env);
+    assert.equal((await dashboard()).archived,true);
+    assert.equal(messages.length,2);
+    const report = await (await request('/api/operations','GET',null,admin)).json();
+    assert.equal(report.alerts[0].attempts,2);
+    assert.equal(report.alerts[0].outcome,'sent');
+    assert.equal(report.health.checks,2);
+    const history = await (await request('/api/history?days=30','GET',null,admin)).json();
+    assert.equal(history.history.length,2);
+    assert.equal((await request(`/api/monitors/${id}`,'PATCH',{enabled:true},admin)).status,200);
+    assert.equal((await dashboard()).enabled,true);
+    const past = people.slice(1);
+    await request(`/api/monitors/${id}`,'PATCH',{...item,subscribers:past},admin);
+    assert.equal((await dashboard()).archived,true);
+    await worker.scheduled({scheduledTime:now+900000},env);
+    assert.equal(queries,2);
+    assert.equal((await request(`/api/monitors/${id}`,'PATCH',{enabled:true},admin)).status,409);
+  } finally {
+    globalThis.fetch = originalFetch;
+    db.close();
+  }
+});
+
+test('atomic batch creation, private member IDs, viewer deletion, and short intervals',async ()=>{
+  const {db,request,login} = await setup();
+  try {
+    const admin = await login('admin',adminPassword);
+    const input = {items:['a.1','b.2'].map(flavor=>({regionId:'south',region:'华南',flavor})),subscribers:[{name:'同事甲',userId:'private-member'}]};
+    const created = await request('/api/monitors','POST',input,admin);
+    assert.equal(created.status,201);
+    assert.equal((await created.json()).count,2);
+    input.items[0].flavor = 'new.1';
+    assert.equal((await request('/api/monitors','POST',input,admin)).status,409);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM monitors').get().n,2);
+    for (const minutes of [1,3,5,10,15,30]) assert.equal((await request('/api/settings','PUT',{minutes},admin)).status,200);
+    await request('/api/accounts','POST',{username:'reader',password:viewerPassword},admin);
+    const viewer = await login('reader',viewerPassword);
+    assert.doesNotMatch(await (await request('/api/dashboard','GET',null,viewer)).text(),/private-member/);
+    assert.equal((await request('/api/operations','GET',null,viewer)).status,403);
+    assert.equal((await request('/api/notifications','POST',{action:'test',confirm:true},viewer)).status,403);
+    assert.equal((await request('/api/accounts','DELETE',{username:'reader'},viewer)).status,403);
+    assert.equal((await request('/api/accounts','DELETE',{username:'admin'},admin)).status,400);
+    assert.equal((await request('/api/accounts','DELETE',{username:'reader'},admin)).status,200);
+    assert.equal((await request('/api/dashboard','GET',null,viewer)).status,401);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM team_users').get().n,0);
+  } finally { db.close(); }
+});
+
+test('temporary upstream errors retry without losing last confirmation and cooldown prevents repeat alerts',async ()=>{
+  const {db,env,request,login} = await setup();
+  const nativeFetch = globalThis.fetch;
+  const originalTimeout = globalThis.setTimeout;
+  const delays = [];
+  const sequence = [false,530,503,true,403,false,true];
+  const messages = [];
+  env.CTYUN_AK='fixture-ak';
+  env.CTYUN_SK='fixture-sk';
+  env.WECOM_WEBHOOK_URL='https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=00000000-0000-4000-8000-000000000000';
+  globalThis.fetch = async (url,options)=>{
+    if (url===env.WECOM_WEBHOOK_URL) {
+      messages.push(JSON.parse(options.body).text);
+      return Response.json({errcode:0});
+    }
+    const available=sequence.shift();
+    if (typeof available==='number') return new Response('error code: 1016',{status:available});
+    return Response.json({statusCode:800,returnObj:{flavorList:[{flavorName:'a.1',available}]}});
+  };
+  globalThis.setTimeout = (fn,ms)=>{ delays.push(ms); fn(); };
+  try {
+    const admin=await login('admin',adminPassword);
+    const input = {flavor:'a.1',regionId:'east',region:'华东',notifyRestock:true,policy:'cooldown',cooldown:60};
+    await request('/api/monitors','POST',input,admin);
+    const now=Date.now();
+    for (let i=0;i<5;i++) {
+      await worker.scheduled({scheduledTime:now+i*300000},env);
+      if (i===2) {
+        const item=db.prepare('SELECT * FROM monitors').get();
+        assert.equal(item.confirmed,'available');
+        assert.equal(item.status,'error');
+        assert.equal(item.failures,1);
+        assert.match(item.detail,/403/);
+      }
+    }
+    assert.deepEqual(delays,[3000,8000]);
+    assert.equal(messages.length,1);
+    assert.equal(sequence.length,0);
+  } finally {
+    globalThis.fetch = nativeFetch;
+    globalThis.setTimeout = originalTimeout;
+    db.close();
+  }
 });

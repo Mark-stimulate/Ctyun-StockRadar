@@ -15,6 +15,6 @@ export default defineConfig({
       ADMIN_PASSWORD:bindings.secret(),
       MONITOR_SECRET_KEY:bindings.secret(),
     },
-    triggers:[triggers.scheduled({schedule:'*/5 * * * *'})],
+    triggers:[triggers.scheduled({schedule:'* * * * *'})],
   },
 });

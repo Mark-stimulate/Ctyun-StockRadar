@@ -19,7 +19,7 @@ export async function readJson(request) {
       const {done,value} = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > 8192) {
+      if (size > 32768) {
         await reader.cancel();
         return null;
       }
